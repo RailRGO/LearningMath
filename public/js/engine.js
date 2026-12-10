@@ -799,7 +799,7 @@
       skills: {},
       best: { perfect: 0, streak: 0 },
       achievements: {},
-      settings: { sound: true, voice: true },
+      settings: { sound: true, voice: true, speechRate: 0.95 },
       recent: [],
       lastRound: null,
       lastDay: null
@@ -856,6 +856,11 @@
     }
     if (raw.settings && typeof raw.settings === 'object') {
       p.settings.sound = raw.settings.sound !== false;
+      // ВАЖНО: без этих строк sanitize выкидывал настройки голоса
+      // при каждом сохранении — «выключил голос» не запоминалось.
+      p.settings.voice = raw.settings.voice !== false;
+      var rate = Number(raw.settings.speechRate);
+      p.settings.speechRate = (Number.isFinite(rate) && rate >= 0.5 && rate <= 1.5) ? rate : 0.95;
     }
     if (Array.isArray(raw.recent)) {
       p.recent = raw.recent.filter(function (v) { return v === 0 || v === 1; }).slice(-12);

@@ -220,8 +220,10 @@
   }
 
   function applyPrefs() {
-    audio.setEnabled(progress.settings.sound !== false);
-    speech.setEnabled(progress.settings.sound !== false);
+    var on = progress.settings.sound !== false;
+    audio.setEnabled(on);
+    speech.setEnabled(on);
+    if (speech.setRate) speech.setRate(progress.settings.speechRate || 0.95);
   }
 
   function mascot(text, mood) {
@@ -881,19 +883,13 @@
     return progress.settings.sound !== false && progress.settings.voice !== false;
   }
 
-  var voiceWarned = false;
   function autoSpeak(task) {
     if (!voiceOn() || !task) return;
+    // Пробуем говорить всегда: если русского голоса нет, браузер подберёт
+    // лучший из имеющихся. Тишина хуже лёгкого акцента — так делает и
+    // испанское приложение (Ruta).
     speech.whenReady(function (ok) {
       if (!ok) return;
-      if (!speech.canRussian()) {
-        // один раз за сессию: дальше не мешаем заниматься
-        if (!voiceWarned) {
-          voiceWarned = true;
-          voiceHelp();
-        }
-        return;
-      }
       speech.speak(task.speak || task.prompt);
     });
   }
@@ -932,19 +928,16 @@
         return;
       }
       speech.whenReady(function () {
-        if (!speech.canRussian()) {
-          voiceHelp();
-          return;
-        }
         speaking = true;
         btn.classList.add('playing');
         speech.speak(task.speak, function (err) {
           idle();
           if (err === 'not-allowed') {
             showFeedback('hint', 'Браузер запретил озвучку. Разреши звук для этой страницы и нажми ещё раз.');
-          } else if (err === 'no-russian-voice') {
+          } else if (err === 'synthesis-failed' || err === 'synthesis-unavailable' || err === 'exception') {
             voiceHelp();
           }
+          // 'interrupted'/'canceled' — обычная ситуация при смене задания
         });
         stopTimer = setTimeout(idle, 20000);
       });
@@ -1327,6 +1320,26 @@
       }
     });
     voiceCard.appendChild(voiceBtn);
+
+    // Скорость речи — как в испанском приложении: детям нужен медленный темп
+    var rateRow = el('div', 'voice-rate');
+    rateRow.appendChild(el('span', 'voice-rate-label', 'Скорость:'));
+    [[0.75, 'медленно'], [0.9, 'спокойно'], [1, 'обычно']].forEach(function (opt) {
+      var rBtn = el('button', 'rate-chip' + ((progress.settings.speechRate || 0.95) === opt[0] ? ' active' : ''), opt[1]);
+      rBtn.type = 'button';
+      on(rBtn, 'click', function () {
+        progress.settings.speechRate = opt[0];
+        applyPrefs();
+        persist();
+        Array.prototype.forEach.call(rateRow.querySelectorAll('.rate-chip'), function (b) {
+          b.classList.remove('active');
+        });
+        rBtn.classList.add('active');
+        speech.speak('Такой голос подойдёт?');
+      });
+      rateRow.appendChild(rBtn);
+    });
+    voiceCard.appendChild(rateRow);
     var vd = speech.diagnose ? speech.diagnose() : null;
     voiceInfo.textContent = !vd ? 'Браузер не поддерживает озвучку.'
       : vd.canRussian ? 'Голос готов: ' + vd.picked

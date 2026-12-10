@@ -77,42 +77,53 @@
   }
 
   var lastError = null;
+  var rate = 0.95;
+
+  /** Текст для синтеза: знаки читаются словами, эмодзи выкидываем. */
+  function prepare(text) {
+    return String(text)
+      .replace(/[×x✕]/g, ' умножить на ')
+      .replace(/÷/g, ' делить на ')
+      .replace(/([−+-])/g, ' $1 ')
+      .replace(/=\s*\?/g, ' равно сколько ')
+      // эмодзи синтез читает как «эмодзи улыбающееся лицо» — убираем
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /** Скорость речи: как в испанском — 0.75 / 0.9 / 1. */
+  function setRate(value) {
+    var n = Number(value);
+    if (Number.isFinite(n) && n >= 0.5 && n <= 1.5) rate = n;
+  }
+  function getRate() { return rate; }
 
   function speak(text, done) {
     lastError = null;
     if (!enabled || !supported() || !text) { if (done) done('unsupported'); return; }
     warm();
     // ВАЖНО: не зовём cancel() здесь. В Chrome cancel() непосредственно перед
-    // speak() оставляет очередь пустой — самая частая причина «звука нет».
-    // Если что-то уже говорит, просто ставим новую фразу в очередь.
-    var clean = String(text)
-      .replace(/[×x✕]/g, ' умножить на ')
-      .replace(/÷/g, ' делить на ')
-      .replace(/([−+-])/g, ' $1 ')
-      .replace(/=\s*\?/g, ' равно сколько ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    // speak() оставляет очередь пустой — это и была главная причина тишины.
+    var clean = prepare(text);
     var chosen = pickVoice();
-    if (!chosen) {
-      // Нет русского голоса. Не произносим русский текст чужим голосом:
-      // это звучит как абракадабра. Сообщаем наверх, UI покажет подсказку.
-      lastError = 'no-russian-voice';
-      if (done) done(lastError);
-      return;
-    }
     try {
       var u = new global.SpeechSynthesisUtterance(clean);
-      u.lang = chosen.lang || 'ru-RU';
-      u.rate = 0.95;
+      // Как в испанском приложении: если русского голоса нет — не задаём
+      // voice вовсе и позволяем браузеру выбрать лучший сам. Молчание хуже
+      // лёгкого акцента: ребёнок хотя бы слышит задание.
+      u.lang = chosen ? (chosen.lang || 'ru-RU') : 'ru-RU';
+      u.rate = rate;
       u.pitch = 1.02;
-      u.voice = chosen;
+      if (chosen) u.voice = chosen;
       var fired = false;
-      u.onend = function () { if (!fired) { fired = true; if (done) done(null); } };
+      function finish(err) { if (fired) return; fired = true; if (err) lastError = err; if (done) done(err || null); }
+      u.onend = function () { finish(null); };
       u.onerror = function (ev) {
-        if (fired) return;
-        fired = true;
-        lastError = (ev && ev.error) || 'error';
-        if (done) done(lastError);
+        var code = (ev && ev.error) || 'error';
+        // Штатные «прервали/отменили» — не ошибка для пользователя
+        if (code === 'interrupted' || code === 'canceled') { finish(null); return; }
+        finish(code);
       };
       synth.speak(u);
     } catch (e) {
@@ -120,10 +131,6 @@
       if (done) done(lastError);
     }
   }
-
-  /** Последняя ошибка синтеза: 'not-allowed', 'interrupted', null… */
-  function error() { return lastError; }
-
   function stop() {
     if (!synth) return;
     try { synth.cancel(); } catch (e) { /* ignore */ }
@@ -183,9 +190,11 @@
     stop: stop,
     setEnabled: setEnabled,
     whenReady: whenReady,
-    error: error,
+    getError: function () { return lastError; },
     diagnose: diagnose,
     canRussian: canSpeakRussian,
+    setRate: setRate,
+    getRate: getRate,
     onVoices: onVoices,
     onEnd: onEnd
   };
