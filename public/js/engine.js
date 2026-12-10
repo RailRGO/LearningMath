@@ -913,6 +913,9 @@
 
   function roundStars(results) {
     var firstTries = results.filter(function (x) { return x.firstTry && x.correct; }).length;
+    // Без единого верного ответа звезды нет: иначе «1 звезда» обесценивает
+    // и старание, и сами звёзды. Опыт за попытки всё равно начисляется.
+    if (!results.some(function (x) { return x.correct; })) return 0;
     if (firstTries >= TASKS) return 3;
     if (firstTries >= 3) return 2;
     return 1;

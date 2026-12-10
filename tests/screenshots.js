@@ -18,7 +18,10 @@ const EMOJI_FILE = process.env.EMOJI_FONT || '/tmp/emoji-pkg/package/files/noto-
 const EMOJI_CSS = `@font-face{font-family:'NCE';src:url('data:font/woff2;base64,`+
   (fs.existsSync(EMOJI_FILE) ? fs.readFileSync(EMOJI_FILE).toString('base64') : '')+
   `') format('woff2');}
-  body, .btn, .badge, .nav-btn, .chip, .stat-emoji, .task-title { font-family: 'NCE', 'Nunito', sans-serif !important; }`;
+  /* Только фолбэк для эмодзи: системного emoji-шрифта в песочнице нет.
+     Nunito/Unbounded остаются первыми, поэтому пробелы и метрики не меняются. */
+  body { font-family: 'Nunito', 'NCE', sans-serif !important; }
+  .logo, .boot-logo, .result-title, .task-title, .hero-title { font-family: 'Unbounded', 'NCE', sans-serif !important; }`;
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || '/tmp/chromium',

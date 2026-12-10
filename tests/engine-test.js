@@ -82,6 +82,7 @@ for (let g=1; g<=4; g++){
 // 7. roundStars
 ok(E.roundStars([{firstTry:true,correct:true},{firstTry:true,correct:true},{firstTry:true,correct:true},{firstTry:true,correct:true},{firstTry:true,correct:true}])===3,'3 stars');
 ok(E.roundStars([{firstTry:true,correct:true},{firstTry:false,correct:true},{firstTry:false,correct:false},{firstTry:false,correct:false},{firstTry:false,correct:false}])===1,'1 star');
+ok(E.roundStars([{correct:false},{correct:false},{correct:false},{correct:false},{correct:false}])===0,'0 stars without any correct answer');
 // 8. точность и подсказка
 p=E.defaultProgress();
 ok(E.accuracy(p,'add10')===null,'no accuracy yet');

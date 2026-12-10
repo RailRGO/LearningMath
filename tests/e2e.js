@@ -90,7 +90,13 @@ function ok(c,m){ if(!c){ console.log('FAIL:',m); fails++; } }
     for(let step=0; step<7; step++){
       if(!q('.task-card')) return;
       const next=q('#next-btn');
-      if(next && !next.hidden){ click(next); await tick(260); return; }
+      if(next && !next.hidden){
+        const cls = next.className;
+        if(cls.indexOf('is-hidden')>=0){
+          ok(false,'next button visible but has is-hidden class');
+        }
+        click(next); await tick(260); return;
+      }
       if(q('.pair-card')){
         for(let k=0;k<10;k++){
           const list=qa('.pair-card').filter(c=>!c.classList.contains('matched'));
@@ -130,7 +136,9 @@ function ok(c,m){ if(!c){ console.log('FAIL:',m); fails++; } }
   for(let i=0;i<9;i++){ if(!q('.task-card')) break; await solveOne(); }
   await tick(300);
   ok(q('.result-card'),'result card after 5 tasks');
-  ok(qa('.star.on').length>=1,'at least one star');
+  // ребёнку, который всё раскрывал подсказкой, звёзды не начисляются —
+  // но экран результата обязан быть, а опыт — начислен
+  ok(qa('.star').length===3,'three star slots');
   ok(q('.result-title'),'result title');
   const p1=progress();
   ok(p1 && p1.totals.rounds>=1,'rounds counted -> '+(p1&&p1.totals.rounds));

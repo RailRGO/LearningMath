@@ -272,12 +272,12 @@
     var starCard = el('div', 'stat-card');
     starCard.appendChild(el('div', 'stat-emoji', '⭐'));
     starCard.appendChild(el('div', 'stat-value', progress.stars || 0));
-    starCard.appendChild(el('div', 'stat-label', 'звёзд собрано'));
+    starCard.appendChild(el('div', 'stat-label', (progress.stars || 0) === 1 ? 'звезда собрана' : 'звёзд собрано'));
     right.appendChild(starCard);
     var streakCard = el('div', 'stat-card');
     streakCard.appendChild(el('div', 'stat-emoji', '🔥'));
     streakCard.appendChild(el('div', 'stat-value', progress.streakDays || 0));
-    streakCard.appendChild(el('div', 'stat-label', 'дней подряд'));
+    streakCard.appendChild(el('div', 'stat-label', content.plural(progress.streakDays || 0, 'день подряд', 'дня подряд', 'дней подряд')));
     right.appendChild(streakCard);
     hero.appendChild(right);
     main.appendChild(hero);
@@ -412,8 +412,10 @@
     on(quit, 'click', function () { askLeaveRound('home'); });
     roundBar.appendChild(quit);
     main.appendChild(roundBar);
+    var playBody = el('div', 'play-body');
+    main.appendChild(playBody);
 
-    var card = el('section', 'glass task-card');
+    var card = el('section', 'glass task-card task-card--play');
     card.setAttribute('aria-live', 'off');
     if (task.story) {
       var storyRow = el('div', 'story-row');
@@ -472,13 +474,15 @@
 
     var feedback = el('div', 'feedback');
     feedback.id = 'feedback';
+    feedback.hidden = true;
     card.appendChild(feedback);
 
     var chip = taskHintChip();
     card.appendChild(chip);
-    main.appendChild(card);
+    playBody.appendChild(card);
 
     var actions = el('div', 'play-actions');
+    if (task.kind === 'input' && view.typed) actions.classList.add('keypad-ready');
     var check = el('button', 'btn primary big check-btn');
     check.type = 'button';
     check.id = 'check-btn';
@@ -500,7 +504,7 @@
       }
     });
     actions.appendChild(next);
-    main.appendChild(actions);
+    playBody.appendChild(actions);
 
     return s.root;
   }
@@ -593,6 +597,8 @@
     if (display) display.textContent = view.typed || '—';
     var check = document.getElementById('check-btn');
     if (check) check.disabled = !view.typed || view.locked;
+    var actions = app && app.querySelector('.play-actions');
+    if (actions) actions.classList.toggle('keypad-ready', !!view.typed);
     say(view.typed ? 'Введено ' + view.typed.split('').join(' ') : 'Пусто');
   }
 
@@ -684,6 +690,8 @@
         if (display) { display.textContent = '—'; display.classList.remove('right'); }
         var check = document.getElementById('check-btn');
         if (check) check.disabled = true;
+        var actions = app && app.querySelector('.play-actions');
+        if (actions) actions.classList.remove('keypad-ready');
       }
       return;
     }
@@ -806,6 +814,7 @@
     var next = document.getElementById('next-btn');
     if (!next) return null;
     next.hidden = false;
+    next.classList.remove('is-hidden');
     if (text) next.textContent = text;
     return next;
   }
@@ -920,6 +929,7 @@
       stars.appendChild(star);
     }
     stars.setAttribute('aria-label', 'Звёзды: ' + summary.stars + ' из 3');
+    if (summary.stars === 0) stars.classList.add('none');
     card.appendChild(stars);
 
     card.appendChild(mascot(summary.praise, summary.stars >= 2 ? 'happy' : 'calm'));
@@ -927,7 +937,7 @@
     var stats = el('div', 'result-stats');
     var items = [
       { emoji: '✅', value: summary.correct + ' / ' + summary.tasks, label: 'верно' },
-      { emoji: '⚡', value: '+' + summary.xpTotal, label: 'опыт' },
+      { emoji: '⚡', value: '+' + summary.xpTotal, label: 'опыта' },
       { emoji: '🔥', value: summary.streakDays, label: content.plural(summary.streakDays, 'день подряд', 'дня подряд', 'дней подряд') }
     ];
     items.forEach(function (item) {
@@ -989,11 +999,13 @@
     var head = el('section', 'glass panel');
     head.appendChild(el('h1', 'panel-title', 'Мой прогресс'));
     var grid = el('div', 'progress-stats');
+    var stars = progress.stars || 0;
+    var streak = progress.streakDays || 0;
     [
-      { v: progress.level, l: 'уровень', e: '🎚️' },
+      { v: progress.level, l: 'уровень сложности', e: '🎚️' },
       { v: progress.xp, l: 'опыта', e: '⚡' },
-      { v: progress.stars || 0, l: 'звёзд', e: '⭐' },
-      { v: progress.streakDays || 0, l: 'дней подряд', e: '🔥' }
+      { v: stars, l: content.plural(stars, 'звезда', 'звезды', 'звёзд'), e: '⭐' },
+      { v: streak, l: content.plural(streak, 'день подряд', 'дня подряд', 'дней подряд'), e: '🔥' }
     ].forEach(function (x) {
       var b = el('div', 'pstat');
       b.appendChild(el('div', 'pstat-emoji', x.e));
@@ -1005,14 +1017,18 @@
     head.appendChild(el('p', 'panel-hint', 'Звание: ' + title.name +
       (nextT ? ' · до «' + nextT.name + '» ещё ' + (nextT.at - progress.xp) + ' XP' : ' · максимум!')));
 
-    var week = el('div', 'week-row');
     var recent = progress.recent.slice(-12);
-    for (var i = 0; i < 12; i++) {
-      var mark = el('span', 'week-dot' + (recent[i] === 1 ? ' ok' : recent[i] === 0 ? ' no' : ''));
-      week.appendChild(mark);
+    if (recent.length) {
+      var week = el('div', 'week-row');
+      recent.forEach(function (v) {
+        week.appendChild(el('span', 'week-dot ' + (v === 1 ? 'ok' : 'no')));
+      });
+      head.appendChild(week);
+      head.appendChild(el('p', 'panel-small', 'Последние ответы: зелёный — решил(а) сам(а), жёлтый — с подсказкой.'));
+
+    } else {
+      head.appendChild(el('p', 'panel-small', 'Здесь появятся последние ответы — по одному квадратику на задание.'));
     }
-    head.appendChild(week);
-    head.appendChild(el('p', 'panel-small', 'Последние ' + (recent.length || 0) + ' ответов: зелёный — сам(а), серый — с подсказкой.'));
     main.appendChild(head);
 
     var box = el('section', 'glass panel');
