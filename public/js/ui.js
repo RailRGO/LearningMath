@@ -881,10 +881,19 @@
     return progress.settings.sound !== false && progress.settings.voice !== false;
   }
 
+  var voiceWarned = false;
   function autoSpeak(task) {
     if (!voiceOn() || !task) return;
     speech.whenReady(function (ok) {
       if (!ok) return;
+      if (!speech.canRussian()) {
+        // один раз за сессию: дальше не мешаем заниматься
+        if (!voiceWarned) {
+          voiceWarned = true;
+          voiceHelp();
+        }
+        return;
+      }
       speech.speak(task.speak || task.prompt);
     });
   }
@@ -922,10 +931,9 @@
         showFeedback('hint', 'В этом браузере озвучки нет — но задание можно прочитать.');
         return;
       }
-      // Голоса приходят асинхронно: ждём их, а не объявляем сразу «нет голоса»
-      speech.whenReady(function (ok) {
-        if (!ok) {
-          showFeedback('hint', 'Не нашёл ни одного голоса в системе — прочитай, пожалуйста, задание вслух.');
+      speech.whenReady(function () {
+        if (!speech.canRussian()) {
+          voiceHelp();
           return;
         }
         speaking = true;
@@ -934,14 +942,33 @@
           idle();
           if (err === 'not-allowed') {
             showFeedback('hint', 'Браузер запретил озвучку. Разреши звук для этой страницы и нажми ещё раз.');
+          } else if (err === 'no-russian-voice') {
+            voiceHelp();
           }
         });
-        // страховка, если onend не придёт вовсе
         stopTimer = setTimeout(idle, 20000);
       });
     });
     return btn;
   }
+
+  /* Объясняем по-человечески, почему молчит голос, и что с этим делать. */
+  function voiceHelp() {
+    var d = speech.diagnose ? speech.diagnose() : { voices: 0, ru: 0, langs: {} };
+    var text;
+    if (!d.voices) {
+      text = 'Устройство не даёт ни одного голоса для чтения. Включи речевые голоса в настройках — и я заговорю.';
+    } else {
+      var have = Object.keys(d.langs || {}).join(', ');
+      text = 'Нет русского голоса: система видит ' + d.voices + ' голос(ов) — ' + have +
+        ', но русского нет. Проще всего открыть в Edge: там русский голос часто уже встроен. ' +
+        'Или добавь его: Windows — Параметры → Время и язык → Речь; Android — Настройки → Синтез речи.';
+    }
+    showFeedback('hint', text);
+    say(text);
+    try { console.warn('[счёт.] озвучка недоступна. Диагностика:', d); } catch (e) { /* ignore */ }
+  }
+
 
 
   /* Подсказка — прямой ответ на частое поведение ребёнка «ёкнуло — попробую»:
@@ -1278,6 +1305,35 @@
       list.appendChild(li);
     });
     card.appendChild(list);
+    // Диагностика озвучки: если голос молчит, тут видно почему.
+    var voiceCard = el('div', 'help-voice');
+    voiceCard.appendChild(el('h4', 'help-voice-title', 'Озвучка заданий'));
+    var voiceInfo = el('p', 'help-voice-text');
+    voiceCard.appendChild(voiceInfo);
+    var voiceBtn = el('button', 'btn ghost small');
+    voiceBtn.type = 'button';
+    voiceBtn.textContent = 'Проверить голос';
+    on(voiceBtn, 'click', function () {
+      var d = speech.diagnose ? speech.diagnose() : null;
+      if (!d) { voiceInfo.textContent = 'Браузер не поддерживает озвучку.'; return; }
+      if (d.canRussian) {
+        voiceInfo.textContent = 'Голос найден: ' + d.picked + '. Сейчас скажу проверочную фразу.';
+        speech.speak('Привет! Я Луми. Считаем вместе.');
+      } else if (!d.voices) {
+        voiceInfo.textContent = 'Система не дала ни одного голоса. Включи речевые голоса в настройках устройства.';
+      } else {
+        voiceInfo.textContent = 'Вижу ' + d.voices + ' голос(ов) (' + Object.keys(d.langs || {}).join(', ') +
+          '), русского нет. Открой в Edge или добавь русский голос в настройках системы.';
+      }
+    });
+    voiceCard.appendChild(voiceBtn);
+    var vd = speech.diagnose ? speech.diagnose() : null;
+    voiceInfo.textContent = !vd ? 'Браузер не поддерживает озвучку.'
+      : vd.canRussian ? 'Голос готов: ' + vd.picked
+      : vd.voices ? 'Русского голоса нет, но есть другие (' + Object.keys(vd.langs || {}).join(', ') + ').'
+      : 'Голосов для чтения в системе нет.';
+    card.appendChild(voiceCard);
+
     var back = el('button', 'btn primary');
     back.type = 'button';
     back.textContent = 'Понятно!';

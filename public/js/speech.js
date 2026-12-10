@@ -12,15 +12,30 @@
   var enabled = true;
   var cachedVoice = null;
 
+  /**
+   * Подбор голоса. Порядок важен:
+   *  1) русский (+ любой ru-* регион),
+   *  2) совместимый славянский (uk, bg) — читает русское почти без акцента,
+   *  3) НИЧЕГО: лучше молчать, чем читать русский французским голосом.
+   * Старое поведение «первый попавшийся» давало кашу или полную тишину.
+   */
   function pickVoice() {
     if (!synth) return null;
     var voices = [];
     try { voices = synth.getVoices() || []; } catch (e) { voices = []; }
     if (!voices.length) return null;
-    // Пересчитываем при каждом вызове: список догружается и может измениться,
-    // а кеширование «первого попавшегося» как раз и давало тишину.
     var ru = voices.filter(function (v) { return /^ru/i.test(v.lang || ''); });
-    return ru.filter(function (v) { return v.localService; })[0] || ru[0] || voices[0] || null;
+    if (ru.length) {
+      // локальный голос стабильнее сетевого: не зависит от соединения
+      return ru.filter(function (v) { return v.localService; })[0] || ru[0];
+    }
+    var slav = voices.filter(function (v) { return /^(uk|bg|be)/i.test(v.lang || ''); });
+    return slav[0] || null;
+  }
+
+  /** Есть ли чем читать по-русски. Иначе честно говорим «нет голоса». */
+  function canSpeakRussian() {
+    return !!pickVoice();
   }
 
   function supported() {
@@ -77,13 +92,20 @@
       .replace(/=\s*\?/g, ' равно сколько ')
       .replace(/\s+/g, ' ')
       .trim();
+    var chosen = pickVoice();
+    if (!chosen) {
+      // Нет русского голоса. Не произносим русский текст чужим голосом:
+      // это звучит как абракадабра. Сообщаем наверх, UI покажет подсказку.
+      lastError = 'no-russian-voice';
+      if (done) done(lastError);
+      return;
+    }
     try {
       var u = new global.SpeechSynthesisUtterance(clean);
-      u.lang = 'ru-RU';
-      u.rate = 0.92;
-      u.pitch = 1.06;
-      var v = pickVoice();
-      if (v) u.voice = v;
+      u.lang = chosen.lang || 'ru-RU';
+      u.rate = 0.95;
+      u.pitch = 1.02;
+      u.voice = chosen;
       var fired = false;
       u.onend = function () { if (!fired) { fired = true; if (done) done(null); } };
       u.onerror = function (ev) {
@@ -113,12 +135,22 @@
   function diagnose() {
     var voices = [];
     try { voices = (synth && synth.getVoices()) || []; } catch (e) { voices = []; }
+    var langs = {};
+    voices.forEach(function (v) {
+      var k = String(v.lang || '?').slice(0, 2).toLowerCase();
+      langs[k] = (langs[k] || 0) + 1;
+    });
+    var p = pickVoice();
     return {
       supported: supported(),
       enabled: enabled,
       voices: voices.length,
       ru: voices.filter(function (v) { return /^ru/i.test(v.lang || ''); }).length,
-      picked: pickVoice() ? (pickVoice().name + ' / ' + pickVoice().lang) : null,
+      langs: langs,
+      picked: p ? (p.name + ' / ' + p.lang) : null,
+      canRussian: canSpeakRussian(),
+      paused: synth ? !!synth.paused : null,
+      pending: synth && synth.pending ? (typeof synth.pending === 'boolean' ? synth.pending : null) : null,
       error: lastError
     };
   }
@@ -153,6 +185,7 @@
     whenReady: whenReady,
     error: error,
     diagnose: diagnose,
+    canRussian: canSpeakRussian,
     onVoices: onVoices,
     onEnd: onEnd
   };
