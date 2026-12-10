@@ -649,6 +649,8 @@
       btn.type = 'button';
       btn.dataset.key = key;
       btn.textContent = key;
+      // У «✓» текст не показываем: на кнопке рисуется галочка через CSS,
+      // а символ из разметки давал вторую — те самые «две галочки».
       btn.setAttribute('aria-label', key === 'стереть' ? 'Стереть' : isOk ? 'Проверить ответ' : key);
       if (isOk) btn.disabled = !view.typed;
       on(btn, 'click', function () { pressKey(key); });
@@ -1203,6 +1205,28 @@
     box.appendChild(grid);
     main.appendChild(box);
 
+    // Голосовая тренировка — отдельным блоком, потому что это другой
+    // способ заниматься: не смотреть на экран вообще.
+    var voiceBox = el('section', 'glass voice-entry');
+    var vh = el('div', 'section-head');
+    vh.appendChild(el('h2', 'section-title', 'Без экрана'));
+    vh.appendChild(el('span', 'section-note', 'Слушайте и отвечайте голосом'));
+    voiceBox.appendChild(vh);
+    var vbody = el('div', 'voice-entry-body');
+    vbody.appendChild(el('p', 'voice-entry-text',
+      'Задание читается вслух. Вы отвечаете вслух — приложение проверит и скажет «верно» или «попробуйте ещё». Для тех, кому глаза напрягать не хочется.'));
+    var vgo = el('button', 'btn primary adult-btn');
+    vgo.type = 'button';
+    vgo.appendChild(el('span', 'btn-emoji', '🎤'));
+    vgo.appendChild(el('span', null, 'Тренировка голосом'));
+    on(vgo, 'click', function () {
+      audio.play('tap');
+      showScreen(renderVoiceHome());
+    });
+    vbody.appendChild(vgo);
+    voiceBox.appendChild(vbody);
+    main.appendChild(voiceBox);
+
     var back = el('button', 'btn ghost adult-back', '← Детский режим');
     back.type = 'button';
     on(back, 'click', function () {
@@ -1337,14 +1361,6 @@
     var skill = el('span', 'badge accent skill-badge');
     skill.appendChild(el('span', null, task.emoji + ' ' + task.skillName));
     bar.appendChild(skill);
-    var quit = el('button', 'btn ghost small adult-finish', 'Закончить');
-    quit.type = 'button';
-    quit.title = 'Завершить тренировку и посмотреть итог';
-    on(quit, 'click', function () {
-      if (view.results.length) finishAdult();
-      else go('home');
-    });
-    bar.appendChild(quit);
     main.appendChild(bar);
 
     var card = el('section', 'glass task-card task-card--play adult-task');
@@ -1387,8 +1403,12 @@
     });
     actions.appendChild(next);
 
-    var stop = el('button', 'btn ghost small adult-stop', 'Закончить тренировку');
+    // «Закончить» — отдельно от «Дальше», с заметным отступом и красноватой
+    // подсветкой: в этой аудитории случайно прервать тренировку обиднее,
+    // чем сделать лишний шаг.
+    var stop = el('button', 'btn small adult-stop', 'Закончить');
     stop.type = 'button';
+    stop.title = 'Завершить тренировку и посмотреть итог';
     on(stop, 'click', function () {
       if (view.results.length) finishAdult();
       else go('home');
@@ -1452,6 +1472,385 @@
     actions.appendChild(home);
     card.appendChild(actions);
     main.appendChild(card);
+    return s.root;
+  }
+
+
+  // ============================================================== ГОЛОС ===
+  /*
+   * Режим «без экрана»: приложение говорит задание, человек отвечает
+   * голосом. Экран минимальный — большая кнопка и подпись состояния,
+   * чтобы при желании можно было не смотреть вовсе.
+   */
+  function voiceSupported() {
+    return !!(global.SpeechRecognition || global.webkitSpeechRecognition);
+  }
+
+  function renderVoiceHome() {
+    screen('voice');
+    var s = shell('home');
+    var main = s.main;
+    adultClass(s.root);
+
+    var hero = el('section', 'glass hero hero--adult');
+    var left = el('div', 'hero-left');
+    left.appendChild(el('h1', 'hero-title adult-title', 'Тренировка голосом'));
+    left.appendChild(el('p', 'hero-sub adult-sub',
+      'Смотрите в окно или закройте глаза. Задание прозвучит, вы отвечаете вслух — «сорок два» или просто «42». Приложение скажет «верно» и перейдёт к следующему.'));
+    var actions = el('div', 'hero-actions');
+    var start = el('button', 'btn primary big adult-btn');
+    start.type = 'button';
+    start.appendChild(el('span', 'btn-emoji', '🎤'));
+    start.appendChild(el('span', null, 'Начать'));
+    on(start, 'click', function () {
+      audio.unlock();
+      audio.play('tap');
+      startVoiceRound();
+    });
+    actions.appendChild(start);
+    left.appendChild(actions);
+
+    if (!voiceSupported()) {
+      left.appendChild(el('p', 'adult-note voice-warn',
+        'Этот браузер не умеет слушать микрофон. Откройте приложение в Chrome или Edge — там распознавание речи встроено.'));
+    } else {
+      left.appendChild(el('p', 'adult-note', 'Микрофон спросит разрешение один раз. Ничего не записывается и никуда не отправляется.'));
+    }
+
+    var tips = el('div', 'voice-tips glass-soft');
+    [
+      'Говорите обычным голосом, не торопясь.',
+      'Можно сказать «повтори» — задание прочитают ещё раз.',
+      '«Подскажи» — короткая подсказка голосом.',
+      '«Хватит» — закончить тренировку.'
+    ].forEach(function (t) {
+      tips.appendChild(el('p', 'voice-tip', '• ' + t));
+    });
+    left.appendChild(tips);
+    hero.appendChild(left);
+    main.appendChild(hero);
+
+    var back = el('button', 'btn ghost adult-back', '← Назад');
+    back.type = 'button';
+    on(back, 'click', function () { go('home'); });
+    main.appendChild(back);
+    return s.root;
+  }
+
+  function startVoiceRound() {
+    if (!voiceSupported()) {
+      showToast('Браузер не умеет слушать микрофон. Попробуйте Chrome или Edge.');
+      return;
+    }
+    view.voiceRound = true;
+    view.adultRound = false;
+    view.voiceTask = null;
+    view.voiceResults = [];
+    view.voiceIndex = 0;
+    view.voiceAttempts = 0;
+    view.voiceState = 'idle';
+    view.finished = false;
+    view.lastVoiceSkill = null;
+    showScreen(renderVoicePlay());
+    nextVoiceRoundTask();
+  }
+
+  function nextVoiceRoundTask() {
+    var task = null;
+    var guard = 0;
+    while (!task && guard++ < 8) {
+      task = Schet.voice.nextVoiceTask(progress, rngNow(), { exclude: view.lastVoiceSkill });
+    }
+    if (!task) {
+      say('Не получилось подобрать задание. Давайте ещё раз.');
+      return;
+    }
+    view.lastVoiceSkill = task.skillId;
+    view.voiceTask = task;
+    view.voiceAttempts = 0;
+    view.voiceSeq = (view.voiceSeq || 0) + 1;
+    speakVoiceTask(task);
+  }
+
+  /** Озвучили задание — сразу включаем слух. */
+  function speakVoiceTask(task, prefix) {
+    view.voiceState = 'speaking';
+    updateVoiceUi();
+    var text = (prefix ? prefix + ' ' : '') + task.speak;
+    if (prefix) {
+      // При повторе не произносим задание дважды подряд.
+      text = prefix + ' ' + task.speak;
+    }
+    // Синтез и распознавание одновременно плохо работают: микрофон ловит
+    // собственный голос. Поэтому слушаем только после окончания речи.
+    Schet.speech.speak(text, function () {
+      view.voiceState = 'listening';
+      updateVoiceUi();
+      listenOnce();
+    });
+  }
+
+  var voiceRec = null;
+
+  function listenOnce() {
+    if (!view.voiceRound || view.voiceState !== 'listening') return;
+    var SR = global.SpeechRecognition || global.webkitSpeechRecognition;
+    if (!SR) return;
+    stopVoiceRec();
+    var seq = view.voiceSeq;
+    try {
+      var rec = new SR();
+      voiceRec = rec;
+      rec.lang = 'ru-RU';
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.maxAlternatives = 3;
+      var handled = false;
+      var timer = global.setTimeout(function () {
+        // Тишина 8 секунд — не ошибка, просто ждём дальше и подсказываем.
+        if (handled || seq !== view.voiceSeq) return;
+        handled = true;
+        stopVoiceRec();
+        view.voiceState = 'listening';
+        updateVoiceUi('Не расслышал. Скажите ответ ещё раз или «повтори».');
+        global.setTimeout(listenOnce, 600);
+      }, 9000);
+      rec.onresult = function (ev) {
+        if (handled) return;
+        handled = true;
+        global.clearTimeout(timer);
+        var best = '';
+        try {
+          best = ev.results[0][0].transcript || '';
+        } catch (e) { best = ''; }
+        stopVoiceRec();
+        handleSpoken(best, seq);
+      };
+      rec.onerror = function (ev) {
+        if (handled) return;
+        handled = true;
+        global.clearTimeout(timer);
+        stopVoiceRec();
+        var code = ev && ev.error;
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          view.voiceState = 'idle';
+          updateVoiceUi('Микрофон запрещён. Разрешите его в настройках браузера — и продолжим.');
+          return;
+        }
+        if (code === 'no-speech' || code === 'aborted') {
+          view.voiceState = 'listening';
+          updateVoiceUi('Не расслышал. Скажите ответ.');
+          global.setTimeout(listenOnce, 500);
+          return;
+        }
+        view.voiceState = 'listening';
+        updateVoiceUi('Не получилось распознать. Скажите ещё раз.');
+        global.setTimeout(listenOnce, 700);
+      };
+      rec.onend = function () {
+        if (voiceRec === rec) voiceRec = null;
+      };
+      rec.start();
+    } catch (e) {
+      view.voiceState = 'listening';
+      updateVoiceUi('Микрофон недоступен. Попробуйте ещё раз.');
+    }
+  }
+
+  function stopVoiceRec() {
+    if (!voiceRec) return;
+    try { voiceRec.abort(); } catch (e) { /* уже остановлен */ }
+    voiceRec = null;
+  }
+
+  function handleSpoken(heard, seq) {
+    if (!view.voiceRound || !view.voiceTask) return;
+    // Пока человек говорил, задание могло смениться (верный ответ пришёл
+    // следом). Такой «старый» ответ не должен оцениваться второй раз.
+    if (seq != null && seq !== view.voiceSeq) return;
+    var command = Schet.voice.detectCommand(heard);
+    if (command === 'repeat') {
+      speakVoiceTask(view.voiceTask, 'Повторяю.');
+      return;
+    }
+    if (command === 'hint') {
+      var hint = view.voiceTask.hint || 'Считайте по шагам и не торопитесь.';
+      view.voiceState = 'speaking';
+      updateVoiceUi();
+      Schet.speech.speak(hint, function () {
+        view.voiceState = 'listening';
+        updateVoiceUi();
+        listenOnce();
+      });
+      return;
+    }
+    if (command === 'stop') {
+      finishVoiceRound();
+      return;
+    }
+    if (command === 'skip') {
+      revealVoiceAnswer();
+      return;
+    }
+    var res = Schet.voice.checkSpoken(view.voiceTask, heard);
+    if (res.ok) {
+      view.voiceResults.push({ correct: true, firstTry: view.voiceAttempts === 0, skillId: view.voiceTask.skillId });
+      engine.applyTask(progress, view.voiceTask, { correct: true, firstTry: view.voiceAttempts === 0 });
+      persist();
+      view.voiceState = 'speaking';
+      updateVoiceUi('Верно!');
+      var praise = view.voiceAttempts === 0 ? 'Верно!' : 'Верно! Молодец, что не сдались.';
+      Schet.speech.speak(praise, function () {
+        view.voiceIndex += 1;
+        nextVoiceRoundTask();
+      });
+      return;
+    }
+    // Неверно или не разобрали речь
+    view.voiceAttempts += 1;
+    if (res.reason === 'unclear') {
+      view.voiceState = 'speaking';
+      updateVoiceUi('Не расслышал. Скажите ещё раз.');
+      Schet.speech.speak('Не расслышал. Скажите ещё раз, только число.', function () {
+        view.voiceState = 'listening';
+        updateVoiceUi();
+        listenOnce();
+      });
+      return;
+    }
+    var said = 'Получилось ' + res.value + '. Это не совсем верно. Попробуйте ещё раз.';
+    if (view.voiceAttempts >= 3) {
+      said = 'Давайте разберём. ' + (view.voiceTask.explain || ('Верный ответ: ' + view.voiceTask.answer));
+      view.voiceState = 'speaking';
+      updateVoiceUi('Разбираем ответ');
+      Schet.speech.speak(said, function () {
+        view.voiceResults.push({ correct: false, firstTry: false, skillId: view.voiceTask.skillId });
+        engine.applyTask(progress, view.voiceTask, { correct: false, firstTry: false });
+        persist();
+        view.voiceIndex += 1;
+        nextVoiceRoundTask();
+      });
+      return;
+    }
+    view.voiceState = 'speaking';
+    updateVoiceUi('Попробуйте ещё раз');
+    Schet.speech.speak(said, function () {
+      view.voiceState = 'listening';
+      updateVoiceUi();
+      listenOnce();
+    });
+  }
+
+  function revealVoiceAnswer() {
+    var t = view.voiceTask;
+    view.voiceResults.push({ correct: false, firstTry: false, skillId: t.skillId });
+    view.voiceState = 'speaking';
+    updateVoiceUi('Подсказываю ответ');
+    Schet.speech.speak('Верный ответ: ' + t.answer + '. ' + (t.explain || ''), function () {
+      view.voiceIndex += 1;
+      nextVoiceRoundTask();
+    });
+  }
+
+  function finishVoiceRound() {
+    if (view.finished) return;
+    view.finished = true;
+    stopVoiceRec();
+    Schet.speech.stop();
+    var res = view.voiceResults;
+    var correct = res.filter(function (r) { return r.correct; }).length;
+    var summary = engine.finishAdultRound(progress, res.map(function (r) {
+      return { correct: r.correct, firstTry: r.firstTry, xp: r.correct ? 10 : 0, skillId: r.skillId };
+    }), { seconds: 0 });
+    view.voiceRound = false;
+    persist();
+    showScreen(renderVoiceResult(correct, res.length, summary));
+    Schet.speech.speak(res.length
+      ? 'Тренировка закончена. Верных ответов: ' + correct + ' из ' + res.length + '. Спасибо, что позанимались.'
+      : 'Тренировка закончена. Спасибо, что заглянули.');
+  }
+
+  function renderVoiceResult(correct, total, summary) {
+    screen('voice-result');
+    var s = shell(null);
+    adultClass(s.root);
+    var main = s.main;
+    var card = el('section', 'glass result-card adult-result');
+    card.appendChild(el('h2', 'result-title adult-title', total && correct === total ? 'Всё верно' : 'Тренировка закончена'));
+    var stats = el('div', 'adult-result-stats');
+    [
+      { v: correct + ' / ' + total, l: 'верных ответов' },
+      { v: total ? Math.round((correct / total) * 100) + '%' : '—', l: 'точность' }
+    ].forEach(function (item) {
+      var b = el('div', 'adult-metric');
+      b.appendChild(el('div', 'adult-metric-value', item.v));
+      b.appendChild(el('div', 'adult-metric-label', item.l));
+      stats.appendChild(b);
+    });
+    card.appendChild(stats);
+    var actions = el('div', 'hero-actions');
+    var again = el('button', 'btn primary big adult-btn', 'Ещё раз');
+    again.type = 'button';
+    on(again, 'click', function () { startVoiceRound(); });
+    actions.appendChild(again);
+    var home = el('button', 'btn ghost', 'Готово');
+    home.type = 'button';
+    on(home, 'click', function () { go('home'); });
+    actions.appendChild(home);
+    card.appendChild(actions);
+    main.appendChild(card);
+    return s.root;
+  }
+
+  function updateVoiceUi(message) {
+    var box = document.getElementById('voice-state');
+    if (!box) return;
+    var text = message;
+    if (!text) {
+      text = view.voiceState === 'speaking' ? 'Говорю задание…'
+        : view.voiceState === 'listening' ? 'Слушаю ответ…' : 'Готово';
+    }
+    box.textContent = text;
+    box.className = 'voice-state ' + (view.voiceState || 'idle');
+  }
+
+  function renderVoicePlay() {
+    screen('voice-play');
+    var s = shell(null);
+    adultClass(s.root);
+    var main = s.main;
+
+    var bar = el('div', 'round-bar adult-bar');
+    var left = el('div', 'adult-progress');
+    left.appendChild(el('span', 'adult-count', 'Голосом'));
+    bar.appendChild(left);
+    main.appendChild(bar);
+
+    var card = el('section', 'glass task-card voice-card');
+    card.appendChild(el('div', 'voice-orb'));
+    var state = el('div', 'voice-state', 'Готовлю задание…');
+    state.id = 'voice-state';
+    card.appendChild(state);
+    var task = view.voiceTask;
+    if (task) {
+      card.appendChild(el('p', 'voice-prompt', task.prompt));
+    }
+    card.appendChild(el('p', 'voice-hintline', 'Скажите: «повтори», «подскажи» или «хватит»'));
+    main.appendChild(card);
+
+    var actions = el('div', 'play-actions');
+    var again = el('button', 'btn ghost', 'Повторить');
+    again.type = 'button';
+    on(again, 'click', function () {
+      stopVoiceRec();
+      speakVoiceTask(view.voiceTask, 'Повторяю.');
+    });
+    actions.appendChild(again);
+    var stop = el('button', 'btn small adult-stop', 'Закончить');
+    stop.type = 'button';
+    on(stop, 'click', function () { finishVoiceRound(); });
+    actions.appendChild(stop);
+    main.appendChild(actions);
     return s.root;
   }
 
@@ -1856,6 +2255,7 @@
     start: start,
     setProfile: setProfile,
     getProgress: function () { return progress; },
+    getVoiceTask: function () { return view.voiceTask; },
     getTask: function () { return view.task; },
     getScreen: function () { return view.screen; },
     go: go

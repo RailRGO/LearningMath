@@ -784,6 +784,13 @@
       if (!got) return false;
       var expected = normalizeAnswer(task.answer);
       if (got === expected) return true;
+      // Задание может разрешить несколько записей одного ответа:
+      // «4:05», «04:05» и «4.05» — это одно и то же время.
+      if (Array.isArray(task.accept)) {
+        for (var i = 0; i < task.accept.length; i++) {
+          if (got === normalizeAnswer(task.accept[i])) return true;
+        }
+      }
       if (/^-?\d+$/.test(got) && /^-?\d+$/.test(expected)) {
         return Number(got) === Number(expected);
       }

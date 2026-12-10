@@ -327,65 +327,84 @@
   }
 
   // ------------------------------------------------------------- 3. быт -----
-  /** Четыре разных времени вокруг верного — без повторяющихся подписей. */
-  function uniqueTimes(r, nh, nm, pad) {
+  /*
+   * Часы — самое опасное место во взрослом наборе: здесь легко выдать
+   * неверный ответ из-за перехода через полдень. Считаем в 24-часовом
+   * формате и НИКОГДА не заворачиваем часы: 12:45 + 30 мин — это 13:15,
+   * а не 1:15. Принимаем оба варианта ответа, но эталон объяснения — один.
+   */
+  function clockAdd(h, m, add) {
+    var total = h * 60 + m + add;
+    return { h: Math.floor(total / 60) % 24, m: total % 60 };
+  }
+
+  function hm24(h, m, pad) {
+    return h + ':' + pad(m);
+  }
+
+  /** Варианты «сколько будет времени»: все в 24-часовом формате. */
+  function uniqueTimes24(r, base, pad) {
     var seen = {};
-    seen[nh + ':' + pad(nm)] = true;
-    var out = [nh + ':' + pad(nm)];
-    var candidate = [
-      function () { return nh + ':' + pad((nm + 20) % 60); },
-      function () { return nh + ':' + pad((nm + 40) % 60); },
-      function () { return ((nh === 12 ? 1 : nh + 1)) + ':' + pad(nm); },
-      function () { return ((nh === 1 ? 12 : nh - 1)) + ':' + pad(nm); },
-      function () { return nh + ':' + pad((nm + 15) % 60); },
-      function () { return nh + ':' + pad((nm + 30) % 60); }
+    var correct = hm24(base.h, base.m, pad);
+    seen[correct] = true;
+    var out = [correct];
+    var cands = [
+      base.h + ':' + pad((base.m + 15) % 60),
+      base.h + ':' + pad((base.m + 40) % 60),
+      ((base.h + 1) % 24) + ':' + pad(base.m),
+      ((base.h === 0 ? 23 : base.h - 1)) + ':' + pad(base.m),
+      base.h + ':' + pad((base.m + 30) % 60),
+      ((base.h + 1) % 24) + ':' + pad((base.m + 15) % 60)
     ];
     var i = 0;
     while (out.length < 4 && i < 40) {
-      var v = candidate[i % candidate.length]();
+      var v = cands[i % cands.length];
       i++;
       if (seen[v]) continue;
       seen[v] = true;
       out.push(v);
     }
-    var n = 1;
-    while (out.length < 4) out.push(nh + ':0' + (n++ % 9));
     return shuffle(r, out);
   }
 
   function clock(r) {
-    var h = randInt(r, 1, 12);
-    var m = pick(r, [5, 10, 15, 20, 25, 35, 40, 45, 50, 55]);
     var pad = function (n) { return String(n).padStart(2, '0'); };
     var kind = pick(r, ['after', 'before', 'duration']);
+    // Часы берём из дневного диапазона, чтобы не путать «утро/вечер»:
+    // для тренировки важно считать, а не разбираться с ночным временем.
+    var h = randInt(r, 7, 20);
+    var m = pick(r, [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]);
     if (kind === 'duration') {
-      var add = pick(r, [15, 20, 30, 40, 45]);
-      var total = m + add;
-      var nh = h + Math.floor(total / 60);
-      var nm = total % 60;
-      if (nh > 12) nh -= 12;
+      var add = pick(r, [15, 20, 30, 40, 45, 60, 90]);
+      var next = clockAdd(h, m, add);
+      var answer = hm24(next.h, next.m, pad);
       return {
         kind: r() < 0.5 ? 'choice' : 'input',
-        prompt: 'Сейчас ' + h + ':' + pad(m) + '. Через ' + add + ' минут — сколько времени?',
-        answer: nh + ':' + pad(nm),
-        choices: uniqueTimes(r, nh, nm, pad),
+        prompt: 'Сейчас ' + hm24(h, m, pad) + '. Через ' + add + ' мин — сколько времени?',
+        answer: answer,
+        // Правильный ответ принимается и с ведущим нулём, и без него:
+        // «4:05», «04:05» и «4.05» — всё верно.
+        accept: [String(next.h) + ':' + pad(next.m), pad(next.h) + ':' + pad(next.m),
+          String(next.h) + '.' + pad(next.m), pad(next.h) + '.' + pad(next.m)],
+        choices: uniqueTimes24(r, next, pad),
         input: { length: 5 },
-        hint: 'Добавь минуты. Если больше 60 — перейди через час.',
-        explain: h + ':' + pad(m) + ' + ' + add + ' мин = ' + nh + ':' + pad(nm) + '.',
+        hint: 'Добавь минуты. Если больше 60 — перейди через час: 12:45 + 30 мин = 13:15.',
+        explain: hm24(h, m, pad) + ' + ' + add + ' мин = ' + answer + '. Считаем в 24-часовом формате, поэтому после 12 идёт 13.',
         speak: 'Сейчас ' + h + ' часов ' + m + ' минут. Сколько будет через ' + add + ' минут?'
       };
     }
     var ansMin = kind === 'after' ? 60 - m : m;
+    var nxt = clockAdd(h, 0, 60);
     return {
       kind: r() < 0.5 ? 'choice' : 'input',
-      prompt: 'Сейчас ' + h + ':' + pad(m) + '. Сколько минут ' + (kind === 'after' ? 'до следующего часа' : 'после начала часа') + '?',
+      prompt: 'Сейчас ' + hm24(h, m, pad) + '. Сколько минут ' + (kind === 'after' ? 'до следующего часа' : 'после начала часа') + '?',
       answer: String(ansMin),
       choices: choicesAround(r, ansMin, 15),
       input: { length: 2 },
       hint: 'Отними минуты от 60 или посчитай, сколько прошло.',
       explain: kind === 'after'
-        ? 'До следующего часа осталось 60 \u2212 ' + m + ' = ' + ansMin + ' мин.'
-        : 'От целого часа прошло ' + m + ' мин.',
+        ? 'До ' + hm24(nxt.h, 0, pad) + ' осталось 60 \u2212 ' + m + ' = ' + ansMin + ' мин.'
+        : 'От ' + hm24(h, 0, pad) + ' прошло ' + m + ' мин.',
       speak: 'Сейчас ' + h + ' часов ' + m + ' минут. Сколько минут ' + (kind === 'after' ? 'до следующего часа' : 'прошло с начала часа') + '?'
     };
   }
