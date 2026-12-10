@@ -1,0 +1,552 @@
+/*
+ * adult.js — задания взрослого режима: тренировка мозга для 60+.
+ *
+ * Отдельный файл, чтобы детская часть оставалась простой и не обрастала
+ * ветками «а если это взрослый». Генераторы используют тот же
+ * Schet.engine.buildAdultTask, что и остальной движок: интерфейсу раунда
+ * всё равно, откуда пришло задание.
+ *
+ * Принципы для этой аудитории:
+ *  - никаких ловушек и таймеров: спокойный темп, ответ можно обдумать;
+ *  - задания требуют удержания промежуточного результата в голове —
+ *    именно это и тренируется;
+ *  - в объяснении всегда виден ход решения, а не только ответ.
+ */
+(function (global) {
+  'use strict';
+
+  var Schet = (global.Schet = global.Schet || {});
+  var content = Schet.content;
+  var skills = content.skills;
+
+  // ---------------------------------------------------------------- утилиты --
+  function randInt(r, min, max) {
+    return min + Math.floor(r() * (max - min + 1));
+  }
+  function pick(r, arr) {
+    return arr[Math.floor(r() * arr.length)];
+  }
+  function shuffle(r, arr) {
+    var a = arr.slice();
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = Math.floor(r() * (i + 1));
+      var t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  function clamp(n, min, max) {
+    return Math.max(min, Math.min(max, n));
+  }
+
+  /** Варианты ответа вокруг верного: правдоподобные, но однозначно неверные. */
+  function choicesAround(r, answer, spread, lo) {
+    var seen = {};
+    seen[answer] = true;
+    var out = [];
+    var guard = 0;
+    while (out.length < 3 && guard++ < 150) {
+      var delta = randInt(r, 1, Math.max(1, spread));
+      if (r() < 0.5) delta = -delta;
+      var v = answer + delta;
+      if (v < (lo == null ? 0 : lo)) continue;
+      if (seen[v]) continue;
+      seen[v] = true;
+      out.push(v);
+    }
+    while (out.length < 3) out.push(answer + out.length + 1);
+    return shuffle(r, [String(answer)].concat(out.map(String)));
+  }
+
+  function money(n) {
+    return n + ' \u20BD';
+  }
+
+  // ------------------------------------------------------------ 1. счёт ------
+  // Три действия подряд: главная нагрузка — удержать промежуточный итог.
+  function mental(r, level) {
+    var hard = level >= 5;
+    var a = randInt(r, hard ? 12 : 4, hard ? 69 : 19);
+    var b = randInt(r, hard ? 8 : 3, hard ? 49 : 15);
+    var c = randInt(r, hard ? 5 : 2, hard ? 39 : 12);
+    // два знака на два числа: a ∘ b ∘ c
+    var opSeq = shuffle(r, ['+', '\u2212']);
+    var nums = [b, c];
+    if (r() < 0.55) opSeq = ['+', r() < 0.5 ? '+' : '\u2212'];
+    var value = a;
+    var parts = [String(a)];
+    for (var i = 0; i < opSeq.length; i++) {
+      var op = opSeq[i];
+      var n = nums[i];
+      // не уходим в минус: взрослому это не тренировка, а путаница
+      if (op === '\u2212' && n > value) { op = '+'; opSeq[i] = '+'; }
+      value = op === '+' ? value + n : value - n;
+      parts.push(op + ' ' + n);
+    }
+    var expr = parts.join(' ');
+    return {
+      kind: r() < 0.45 ? 'input' : 'choice',
+      prompt: expr + ' = ?',
+      answer: String(value),
+      choices: choicesAround(r, value, hard ? 9 : 5),
+      input: { length: String(value).length },
+      hint: 'Считай по шагам: сначала первые два числа, потом третье.',
+      explain: expr + ' = ' + value + '. Проверь себя, считая слева направо.',
+      speak: expr.replace(/\+/g, 'плюс').replace(/\u2212/g, 'минус') + ' — сколько получится?'
+    };
+  }
+
+  // Круглые числа и «почти круглые»: 47 + 38 удобно считать через 50.
+  function mental2(r, level) {
+    var hard = level >= 6;
+    var a = randInt(r, hard ? 68 : 28, hard ? 148 : 78);
+    var b = randInt(r, hard ? 48 : 18, hard ? 139 : 59);
+    var minus = r() < 0.4 && a > b;
+    var value = minus ? a - b : a + b;
+    var expr = a + (minus ? ' \u2212 ' : ' + ') + b;
+    var rounded = b > 50 ? 60 : b > 20 ? 30 : 10;
+    var diff = rounded - b;
+    var explain = minus
+      ? a + ' \u2212 ' + b + ' = ' + a + ' \u2212 ' + rounded + ' + ' + diff + ' = ' + value + '. Округли вычитаемое, потом верни разницу.'
+      : a + ' + ' + b + ' = ' + a + ' + ' + rounded + ' \u2212 ' + diff + ' = ' + value + '. Округли слагаемое, потом верни разницу.';
+    return {
+      kind: r() < 0.6 ? 'input' : 'choice',
+      prompt: expr + ' = ?',
+      answer: String(value),
+      choices: choicesAround(r, value, hard ? 12 : 7),
+      input: { length: String(value).length },
+      hint: 'Округли одно число до круглого — так считать легче.',
+      explain: explain,
+      speak: expr.replace(/\+/g, 'плюс').replace(/\u2212/g, 'минус') + ' — сколько?'
+    };
+  }
+
+  function percent(r) {
+    var kinds = [
+      function () {
+        var base = pick(r, [200, 400, 500, 800, 1000, 1200, 1500, 2000]);
+        var p = pick(r, [10, 20, 25, 50]);
+        var value = Math.round(base * p / 100);
+        return {
+          prompt: 'Скидка ' + p + '%. Товар стоит ' + money(base) + '. Сколько скидка?',
+          answer: String(value),
+          hint: p === 25 ? '25% — это четверть.' : p === 50 ? '50% — это половина.' : '10% — десятая часть, а 20% — пятая.',
+          explain: p + '% от ' + base + ' — это ' + value + '. Значит, заплатить нужно ' + money(base - value) + '.',
+          speak: 'Скидка ' + p + ' процентов. Товар стоит ' + base + ' рублей. Сколько рублей скидка?'
+        };
+      },
+      function () {
+        var price = pick(r, [300, 450, 600, 750, 900, 1200]);
+        var p = pick(r, [10, 20, 25, 30]);
+        var save = Math.round(price * p / 100);
+        var pay = price - save;
+        return {
+          prompt: 'Товар ' + money(price) + ', скидка ' + p + '%. Сколько заплатишь?',
+          answer: String(pay),
+          hint: 'Сначала найди размер скидки, потом вычти её из цены.',
+          explain: 'Скидка ' + save + ' \u20BD, значит цена ' + money(price) + ' \u2212 ' + save + ' \u20BD = ' + money(pay) + '.',
+          speak: 'Товар стоит ' + price + ' рублей, скидка ' + p + ' процентов. Сколько нужно заплатить?'
+        };
+      },
+      function () {
+        var total = pick(r, [40, 50, 60, 80, 120]);
+        var p = pick(r, [50, 25, 10, 20]);
+        var value = Math.round(total * p / 100);
+        return {
+          prompt: 'В корзине ' + total + ' конфет. Взяли ' + p + '%. Сколько конфет взяли?',
+          answer: String(value),
+          hint: 'Процент — это часть от целого.',
+          explain: p + '% от ' + total + ' = ' + value + '.',
+          speak: 'В коробке ' + total + ' конфет. Взяли ' + p + ' процентов. Сколько это конфет?'
+        };
+      }
+    ];
+    var t = pick(r, kinds)();
+    var value = Number(t.answer);
+    return {
+      kind: r() < 0.5 ? 'choice' : 'input',
+      prompt: t.prompt,
+      answer: t.answer,
+      choices: choicesAround(r, value, Math.max(5, Math.round(value / 5))),
+      input: { length: String(value).length },
+      hint: t.hint,
+      explain: t.explain,
+      speak: t.speak
+    };
+  }
+
+  function moneyTask(r) {
+    var items = ['хлеб', 'молоко', 'сыр', 'яблоки', 'картофель', 'рыба', 'чай', 'масло'];
+    var a = pick(r, items);
+    var b = pick(r, items.filter(function (x) { return x !== a; }));
+    var pa = randInt(r, 30, 190);
+    var pb = randInt(r, 40, 260);
+    var total = pa + pb;
+    var given = total > 400 ? 1000 : total > 200 ? 500 : 300;
+    var change = given - total;
+    if (r() < 0.5) {
+      return {
+        kind: r() < 0.5 ? 'choice' : 'input',
+        prompt: a.charAt(0).toUpperCase() + a.slice(1) + ' — ' + money(pa) + ', ' + b + ' — ' + money(pb) + '. Сколько стоит покупка?',
+        answer: String(total),
+        choices: choicesAround(r, total, 30),
+        input: { length: String(total).length },
+        hint: 'Сложи два числа. Удобнее сначала округлить.',
+        explain: pa + ' + ' + pb + ' = ' + total + ' \u20BD.',
+        speak: a.charAt(0).toUpperCase() + a.slice(1) + ' — ' + pa + ' рублей, а ' + b + ' — ' + pb + ' рублей. Сколько стоит вся покупка?'
+      };
+    }
+    return {
+      kind: r() < 0.5 ? 'choice' : 'input',
+      prompt: 'Покупка стоит ' + money(total) + '. Ты платишь ' + money(given) + '. Сколько сдачи?',
+      answer: String(change),
+      choices: choicesAround(r, change, 40),
+      input: { length: String(change).length },
+      hint: 'Сдача — это то, что останется от суммы.',
+      explain: given + ' \u2212 ' + total + ' = ' + change + ' \u20BD сдачи.',
+      speak: 'Покупка стоит ' + total + ' рублей. Ты платишь ' + given + '. Сколько сдачи?'
+    };
+  }
+
+  // ---------------------------------------------------------- 2. логика -----
+  // Арифметическая или геометрическая прогрессия, один член скрыт.
+  function seq(r, level) {
+    var kind = r() < 0.65 ? 'arith' : 'geom';
+    var values = [];
+    var explain;
+    var i;
+    if (kind === 'arith') {
+      var start = randInt(r, 1, level >= 5 ? 30 : 12);
+      var step = randInt(r, 2, level >= 5 ? 12 : 6) * (r() < 0.2 ? -1 : 1);
+      for (i = 0; i < 5; i++) values.push(start + step * i);
+      explain = 'Каждое число ' + (step > 0 ? 'больше' : 'меньше') + ' предыдущего на ' + Math.abs(step) + '.';
+    } else {
+      var andStart = randInt(r, 1, 4);
+      var mult = pick(r, [2, 3]);
+      var cur = andStart;
+      for (i = 0; i < 5; i++) { values.push(cur); cur *= mult; }
+      explain = 'Каждое число умножается на ' + mult + '.';
+    }
+    var hide = randInt(r, 1, 3);
+    var answer = values[hide];
+    var shown = values.map(function (v, idx) { return idx === hide ? '?' : v; });
+    return {
+      kind: 'input',
+      prompt: 'Продолжи последовательность: ' + shown.join(', '),
+      answer: String(answer),
+      input: { length: String(answer).length + 1 },
+      hint: 'Смотри, как меняется каждое следующее число.',
+      explain: values.join(', ') + '. ' + explain,
+      speak: 'Последовательность: ' + shown.join(', ').replace(/\?/g, 'вопрос') + '. Какое число пропущено?'
+    };
+  }
+
+  // «Лишнее» число: три подчиняются правилу, четвёртое нет.
+  function odd(r) {
+    var kind = pick(r, ['even', 'mult', 'square']);
+    var correct;
+    var pool;
+    var rule;
+    if (kind === 'even') {
+      var base = randInt(r, 5, 45) * 2;
+      pool = [base, base + 2, base + 4];
+      correct = base + 3;
+      rule = 'все чётные, а лишнее — нечётное';
+    } else if (kind === 'mult') {
+      var m = pick(r, [3, 4, 5, 7]);
+      pool = [m * 2, m * 3, m * 4];
+      correct = m * 5 + 1;
+      rule = 'все делятся на ' + m + ', а лишнее — нет';
+    } else {
+      pool = [16, 25, 36];
+      correct = 50;
+      rule = 'все — квадраты чисел, а лишнее — нет';
+    }
+    var all = shuffle(r, pool.concat([correct]));
+    return {
+      kind: 'choice',
+      prompt: 'Какое число лишнее?',
+      answer: String(correct),
+      choices: all.map(String),
+      hint: 'Проверь, что общего у трёх чисел.',
+      explain: correct + ' — лишнее: ' + rule + '.',
+      speak: 'Какое число лишнее: ' + all.join(', ') + '?'
+    };
+  }
+
+  // «6 → 36, 7 → 49, 8 → ?» — проверка на удержание правила.
+  function analog(r) {
+    var a = randInt(r, 2, 9);
+    var b = randInt(r, 2, 9);
+    var kind = pick(r, ['mul', 'add']);
+    var outA = kind === 'mul' ? a * b : a + b;
+    var c = a + randInt(r, 1, 3);
+    var outC = kind === 'mul' ? c * b : c + b;
+    var explain = kind === 'mul'
+      ? 'Каждое число умножают на ' + b + ': ' + a + ' × ' + b + ' = ' + outA + ', значит ' + c + ' × ' + b + ' = ' + outC + '.'
+      : 'К числу прибавляют ' + b + ': ' + a + ' + ' + b + ' = ' + outA + ', значит ' + c + ' + ' + b + ' = ' + outC + '.';
+    return {
+      kind: 'input',
+      prompt: a + ' → ' + outA + ', как ' + c + ' → ?',
+      answer: String(outC),
+      input: { length: String(outC).length + 1 },
+      hint: 'Что делают с первым числом, чтобы получить второе?',
+      explain: explain,
+      speak: 'Число ' + a + ' превращается в ' + outA + '. А число ' + c + ' — во что превратится?'
+    };
+  }
+
+  /*
+   * Память: числа показываются несколько секунд, затем прячутся и
+   * спрашивается одно из них. memoryOnLoad говорит интерфейсу, что сначала
+   * нужно показать плашку с числами и только потом сам вопрос.
+   */
+  function memory(r, level) {
+    var count = level >= 6 ? 5 : 4;
+    var pool = [];
+    while (pool.length < count) {
+      var v = randInt(r, 10, 99);
+      if (pool.indexOf(v) === -1) pool.push(v);
+    }
+    var variants = [
+      { q: 'Какое число было первым?', idx: 0 },
+      { q: 'Какое число было вторым?', idx: 1 },
+      { q: 'Какое число было третьим?', idx: 2 },
+      { q: 'Какое число было последним?', idx: count - 1 }
+    ];
+    var chosen = pick(r, variants);
+    return {
+      kind: 'choice',
+      prompt: chosen.q,
+      answer: String(pool[chosen.idx]),
+      choices: shuffle(r, pool.slice()),
+      memoryOnLoad: { numbers: pool, seconds: level >= 6 ? 5 : 6 },
+      hint: 'Числа не нужно складывать — только запомнить.',
+      explain: 'Числа были: ' + pool.join(', ') + '. ' + chosen.q.replace('?', '') + ' — это ' + pool[chosen.idx] + '.',
+      speak: 'Запомни числа: ' + pool.join(', ') + '.'
+    };
+  }
+
+  // ------------------------------------------------------------- 3. быт -----
+  /** Четыре разных времени вокруг верного — без повторяющихся подписей. */
+  function uniqueTimes(r, nh, nm, pad) {
+    var seen = {};
+    seen[nh + ':' + pad(nm)] = true;
+    var out = [nh + ':' + pad(nm)];
+    var candidate = [
+      function () { return nh + ':' + pad((nm + 20) % 60); },
+      function () { return nh + ':' + pad((nm + 40) % 60); },
+      function () { return ((nh === 12 ? 1 : nh + 1)) + ':' + pad(nm); },
+      function () { return ((nh === 1 ? 12 : nh - 1)) + ':' + pad(nm); },
+      function () { return nh + ':' + pad((nm + 15) % 60); },
+      function () { return nh + ':' + pad((nm + 30) % 60); }
+    ];
+    var i = 0;
+    while (out.length < 4 && i < 40) {
+      var v = candidate[i % candidate.length]();
+      i++;
+      if (seen[v]) continue;
+      seen[v] = true;
+      out.push(v);
+    }
+    var n = 1;
+    while (out.length < 4) out.push(nh + ':0' + (n++ % 9));
+    return shuffle(r, out);
+  }
+
+  function clock(r) {
+    var h = randInt(r, 1, 12);
+    var m = pick(r, [5, 10, 15, 20, 25, 35, 40, 45, 50, 55]);
+    var pad = function (n) { return String(n).padStart(2, '0'); };
+    var kind = pick(r, ['after', 'before', 'duration']);
+    if (kind === 'duration') {
+      var add = pick(r, [15, 20, 30, 40, 45]);
+      var total = m + add;
+      var nh = h + Math.floor(total / 60);
+      var nm = total % 60;
+      if (nh > 12) nh -= 12;
+      return {
+        kind: r() < 0.5 ? 'choice' : 'input',
+        prompt: 'Сейчас ' + h + ':' + pad(m) + '. Через ' + add + ' минут — сколько времени?',
+        answer: nh + ':' + pad(nm),
+        choices: uniqueTimes(r, nh, nm, pad),
+        input: { length: 5 },
+        hint: 'Добавь минуты. Если больше 60 — перейди через час.',
+        explain: h + ':' + pad(m) + ' + ' + add + ' мин = ' + nh + ':' + pad(nm) + '.',
+        speak: 'Сейчас ' + h + ' часов ' + m + ' минут. Сколько будет через ' + add + ' минут?'
+      };
+    }
+    var ansMin = kind === 'after' ? 60 - m : m;
+    return {
+      kind: r() < 0.5 ? 'choice' : 'input',
+      prompt: 'Сейчас ' + h + ':' + pad(m) + '. Сколько минут ' + (kind === 'after' ? 'до следующего часа' : 'после начала часа') + '?',
+      answer: String(ansMin),
+      choices: choicesAround(r, ansMin, 15),
+      input: { length: 2 },
+      hint: 'Отними минуты от 60 или посчитай, сколько прошло.',
+      explain: kind === 'after'
+        ? 'До следующего часа осталось 60 \u2212 ' + m + ' = ' + ansMin + ' мин.'
+        : 'От целого часа прошло ' + m + ' мин.',
+      speak: 'Сейчас ' + h + ' часов ' + m + ' минут. Сколько минут ' + (kind === 'after' ? 'до следующего часа' : 'прошло с начала часа') + '?'
+    };
+  }
+
+  function measure(r, level) {
+    var kind = pick(r, ['length', 'mass', 'time', 'volume']);
+    var table = {
+      length: { big: 'м', small: 'см', factor: 100, names: ['верёвка', 'доска', 'штора', 'дорожка'], bigForms: ['метр', 'метра'], smallForms: ['сантиметр', 'сантиметра', 'сантиметров'] },
+      mass: { big: 'кг', small: 'г', factor: 1000, names: ['мешок', 'арбуз', 'пакет', 'ящик'], bigForms: ['килограмм', 'килограмма'], smallForms: ['грамм', 'грамма', 'граммов'] },
+      time: { big: 'ч', small: 'мин', factor: 60, names: ['фильм', 'дорога', 'смена', 'прогулка'], bigForms: ['час', 'часа'], smallForms: ['минута', 'минуты', 'минут'] },
+      volume: { big: 'л', small: 'мл', factor: 1000, names: ['бочка', 'банка', 'канистра', 'ведро'], bigForms: ['литр', 'литра'], smallForms: ['миллилитр', 'миллилитра', 'миллилитров'] }
+    };
+    var t = table[kind];
+    var big = randInt(r, 1, level >= 5 ? 6 : 3);
+    var extra = randInt(r, 10, Math.min(t.factor - 1, kind === 'time' ? 50 : 900));
+    var answer = big * t.factor + extra;
+    var thing = pick(r, t.names);
+    var plural = function (n, forms) {
+      var n10 = n % 10, n100 = n % 100;
+      if (n10 === 1 && n100 !== 11) return forms[0];
+      if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return forms[1];
+      return forms[2] || forms[1];
+    };
+    return {
+      kind: 'input',
+      prompt: thing.charAt(0).toUpperCase() + thing.slice(1) + ' — ' + big + ' ' + t.big + ' ' + extra + ' ' + t.small + '. Сколько это ' + t.small + '?',
+      answer: String(answer),
+      input: { length: String(answer).length },
+      hint: '1 ' + t.big + ' = ' + t.factor + ' ' + t.small + '.',
+      explain: big + ' ' + t.big + ' = ' + big * t.factor + ' ' + t.small + ', плюс ' + extra + ' — всего ' + answer + ' ' + t.small + '.',
+      speak: thing.charAt(0).toUpperCase() + thing.slice(1) + ' — ' + big + ' ' + plural(big, t.bigForms) + ' и ' + extra + ' ' + plural(extra, t.smallForms) + '. Сколько это ' + plural(extra, t.smallForms) + '?'
+    };
+  }
+
+  /*
+   * Житейская задача: два-три действия по тексту. Намеренно про быт,
+   * который узнаётся: лекарства, дорога, счета за квартиру.
+   */
+  function shop(r) {
+    var templates = [
+      function () {
+        var tab = randInt(r, 2, 3);
+        var days = randInt(r, 5, 10);
+        var total = tab * days;
+        return {
+          prompt: 'Врач назначил ' + tab + ' таблетки в день. Курс — ' + days + ' дней. Сколько таблеток нужно всего?',
+          answer: String(total),
+          hint: 'Умножь число таблеток в день на число дней.',
+          explain: tab + ' × ' + days + ' = ' + total + ' таблеток.',
+          speak: 'Врач назначил ' + tab + ' таблетки в день на ' + days + ' дней. Сколько таблеток понадобится?'
+        };
+      },
+      function () {
+        var speed = randInt(r, 3, 6);
+        var half = r() < 0.5;
+        var dist = half ? speed / 2 : speed * 2;
+        return {
+          prompt: 'Скорость ходьбы ' + speed + ' км/ч. Сколько километров за ' + (half ? 'полчаса' : 'два часа') + '?',
+          answer: String(dist % 1 === 0 ? dist : dist.toFixed(1)),
+          hint: 'Путь = скорость × время.',
+          explain: speed + ' × ' + (half ? '0,5' : '2') + ' = ' + (dist % 1 === 0 ? dist : String(dist).replace('.', ',')) + ' км.',
+          speak: 'Скорость ходьбы ' + speed + ' километров в час. Сколько километров пройдёшь за ' + (half ? 'полчаса' : 'два часа') + '?'
+        };
+      },
+      function () {
+        var a = randInt(r, 12, 48) * 10;
+        var b = randInt(r, 8, 26) * 10;
+        var c = randInt(r, 5, 14) * 10;
+        var total = a + b + c;
+        return {
+          prompt: 'Счёт за свет ' + money(a) + ', за воду ' + money(b) + ', газ ' + money(c) + '. Сколько всего?',
+          answer: String(total),
+          hint: 'Складывай сотни с сотнями, десятки с десятками.',
+          explain: a + ' + ' + b + ' + ' + c + ' = ' + total + ' \u20BD.',
+          speak: 'Счёт за свет ' + a + ' рублей, за воду ' + b + ' рублей, за газ ' + c + ' рублей. Сколько всего?'
+        };
+      }
+    ];
+    var t = pick(r, templates)();
+    var value = Number(t.answer);
+    return {
+      kind: r() < 0.6 ? 'choice' : 'input',
+      prompt: t.prompt,
+      answer: t.answer,
+      choices: choicesAround(r, value, Math.max(4, Math.round(value / 6))),
+      input: { length: String(value).length + 1 },
+      hint: t.hint,
+      explain: t.explain,
+      speak: t.speak
+    };
+  }
+
+  // ------------------------------------------------------------- подбор -----
+  var GENERATORS = {
+    mental: mental,
+    mental2: mental2,
+    percent: percent,
+    money: moneyTask,
+    seq: seq,
+    odd: odd,
+    analog: analog,
+    memory: memory,
+    clock: clock,
+    measure: measure,
+    shop: shop
+  };
+
+  /** Все взрослые навыки, сгруппированные для экрана выбора. */
+  function groups() {
+    return (content.adultGroups || []).map(function (g) {
+      var ids = Object.keys(skills).filter(function (id) {
+        return skills[id].grade === 0 && skills[id].group === g.id;
+      });
+      return { id: g.id, label: g.label, note: g.note, emoji: g.emoji, skills: ids };
+    });
+  }
+
+  function adultSkillIds() {
+    return Object.keys(skills).filter(function (id) { return skills[id].grade === 0; });
+  }
+
+  /** Один навык или весь взрослый пул. */
+  function pool(opts) {
+    opts = opts || {};
+    if (opts.focus && skills[opts.focus] && skills[opts.focus].grade === 0) {
+      return [opts.focus];
+    }
+    return adultSkillIds();
+  }
+
+  /**
+   * Следующее задание взрослого режима. Вес навыка падает по мере освоения,
+   * но без привязки к «классу»: важно равномерно нагружать все три
+   * направления, а не догонять школьную программу.
+   */
+  function nextTask(progress, r, opts) {
+    opts = opts || {};
+    var level = clamp(Number(progress && progress.level) || 1, 1, 10);
+    var ids = pool(opts);
+    var last = opts.exclude;
+    var filtered = ids.filter(function (id) { return id !== last; });
+    if (filtered.length) ids = filtered;
+    var weights = ids.map(function (id) {
+      var mastery = (progress && progress.skills && progress.skills[id] && progress.skills[id].e) || 0;
+      return { id: id, w: (opts.focus && opts.focus === id) ? 1 : (1 + (100 - mastery) / 55) };
+    });
+    var total = weights.reduce(function (s, x) { return s + x.w; }, 0);
+    var x = r() * total;
+    var picked = weights[weights.length - 1].id;
+    for (var i = 0; i < weights.length; i++) {
+      x -= weights[i].w;
+      if (x <= 0) { picked = weights[i].id; break; }
+    }
+    return Schet.engine.buildAdultTask(picked, r, level);
+  }
+
+  Schet.adult = {
+    GENERATORS: GENERATORS,
+    groups: groups,
+    adultSkillIds: adultSkillIds,
+    pool: pool,
+    nextTask: nextTask
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

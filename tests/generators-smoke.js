@@ -4,7 +4,7 @@ const vm = require('vm');
 const ctx = { console, Date, Math, JSON, Number, String, Array, Object, isFinite };
 ctx.window = ctx;
 vm.createContext(ctx);
-for (const f of ['content.js','engine.js','bridge.js','content.js']) {
+for (const f of ['content.js','engine.js','adult.js','bridge.js']) {
   const code = fs.readFileSync('public/js/'+f,'utf8');
   vm.runInContext(code, ctx, {filename:f});
 }

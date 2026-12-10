@@ -11,7 +11,7 @@ const {window}=dom;
 window.speechSynthesis=undefined;
 window.AudioContext=undefined;
 window.matchMedia=window.matchMedia||function(){return {matches:false,addListener(){},removeListener(){}};};
-const scripts=['content.js','engine.js','bridge.js','audio.js','speech.js','visuals.js','ui.js','main.js'];
+const scripts=['content.js','engine.js','adult.js','bridge.js','audio.js','speech.js','visuals.js','ui.js','main.js'];
 for(const f of scripts){
   const code=fs.readFileSync('public/js/'+f,'utf8');
   const s=window.document.createElement('script');

@@ -669,6 +669,39 @@
     return generated;
   }
 
+  /**
+   * Взрослое задание: те же поля, что у детского, но генератор берётся
+   * из Schet.adult. Отдельная функция, а не ветка внутри buildTask, чтобы
+   * детская сборка осталась простой и проверенной тестами.
+   */
+  function buildAdultTask(skillId, r, level) {
+    var skill = skills[skillId];
+    var adult = global.Schet && global.Schet.adult;
+    var gen = adult && adult.GENERATORS && adult.GENERATORS[skillId];
+    if (!skill || !gen) return null;
+    var generated = gen(r, level);
+    generated.skillId = skillId;
+    generated.skillName = skill.name;
+    generated.emoji = skill.emoji;
+    generated.level = level;
+    generated.adult = true;
+    generated.visual = generated.visual || null;
+    generated.story = generated.story || null;
+    generated.choices = generated.choices || [];
+    generated.id = 'a-' + skillId + '-' + Math.floor(r() * 1e9).toString(36);
+    if (!generated.speak) generated.speak = generated.prompt;
+    if (!generated.explain) generated.explain = '';
+    // Клавиатура не должна быть короче ответа: «1000» при лимите 3 знака
+    // делает задание нерешаемым. Та же страховка, что и в детском режиме.
+    if (generated.kind === 'input') {
+      var need = String(generated.answer == null ? '' : generated.answer).length;
+      var limit = (generated.input && generated.input.length) || 0;
+      generated.input = generated.input || {};
+      generated.input.length = Math.max(limit, need, 1);
+    }
+    return generated;
+  }
+
   // ------------------------------------------------------- подбор заданий --
   function gradeSkills(gradeId) {
     var g = grades.filter(function (x) { return x.id === gradeId; })[0];
@@ -802,7 +835,9 @@
       settings: { sound: true, voice: true, speechRate: 0.95 },
       recent: [],
       lastRound: null,
-      lastDay: null
+      lastDay: null,
+      mode: 'kid',
+      adult: { rounds: 0, tasks: 0, correct: 0, streak: 0, bestStreak: 0, minutes: 0 }
     };
   }
 
@@ -862,6 +897,18 @@
       var rate = Number(raw.settings.speechRate);
       p.settings.speechRate = (Number.isFinite(rate) && rate >= 0.5 && rate <= 1.5) ? rate : 0.95;
     }
+    // Взрослый режим: свой прогресс, чтобы тренировка 60+ не смешивалась
+    // с детскими уровнями и достижениями.
+    if (raw.mode === 'adult') p.mode = 'adult';
+    if (raw.adult && typeof raw.adult === 'object') {
+      var ad = raw.adult;
+      p.adult.rounds = num(ad.rounds, 0, 0, 1e7);
+      p.adult.tasks = num(ad.tasks, 0, 0, 1e7);
+      p.adult.correct = num(ad.correct, 0, 0, 1e7);
+      p.adult.streak = num(ad.streak, 0, 0, 1e7);
+      p.adult.bestStreak = num(ad.bestStreak, 0, 0, 1e7);
+      p.adult.minutes = num(ad.minutes, 0, 0, 1e7);
+    }
     if (Array.isArray(raw.recent)) {
       p.recent = raw.recent.filter(function (v) { return v === 0 || v === 1; }).slice(-12);
     }
@@ -885,6 +932,20 @@
 
   function applyTask(progress, task, result) {
     var s = task.skillId;
+    if (task.adult) {
+      // Взрослый режим: отдельная статистика и своя серия верных ответов.
+      if (!progress.adult) progress.adult = { rounds: 0, tasks: 0, correct: 0, streak: 0, bestStreak: 0, minutes: 0 };
+      progress.adult.tasks += 1;
+      if (result.correct) {
+        progress.adult.correct += 1;
+        if (result.firstTry) {
+          progress.adult.streak += 1;
+          progress.adult.bestStreak = Math.max(progress.adult.bestStreak || 0, progress.adult.streak);
+        }
+      } else {
+        progress.adult.streak = 0;
+      }
+    }
     if (!progress.skills[s]) progress.skills[s] = { e: 0, c: 0, w: 0 };
     var rec = progress.skills[s];
     var gained = 0;
@@ -1031,6 +1092,55 @@
     return summaryFrom(progress, results, stars, bonus, xpFromTasks, newly);
   }
 
+  /**
+   * Завершение взрослой тренировки. Раунд не ограничен пятью заданиями:
+   * считаем по факту, сколько успели, пока не нажали «Закончить».
+   * Звёзд нет — взрослому они не нужны, есть точность и серия.
+   */
+  function finishAdultRound(progress, results, opts) {
+    opts = opts || {};
+    var correct = results.filter(function (x) { return x.correct; }).length;
+    var firstTries = results.filter(function (x) { return x.firstTry && x.correct; }).length;
+    var ratio = results.length ? correct / results.length : 0;
+    var bonus = Math.round(results.reduce(function (sum, x) { return sum + (x.xp || 0); }, 0));
+    progress.xp += results.length ? scoring.finish : 0;
+    progress.totals.rounds += 1;
+    if (progress.adult) {
+      progress.adult.rounds += 1;
+      if (opts.seconds) progress.adult.minutes += Math.round(opts.seconds / 60);
+      if (!progress.adult.bestStreak || progress.adult.streak > progress.adult.bestStreak) {
+        progress.adult.bestStreak = progress.adult.streak || 0;
+      }
+    }
+    var now = opts.now || new Date();
+    var day = todayKey(now);
+    if (progress.lastDay !== day) {
+      progress.streakDays = progress.lastDay && dayDiff(progress.lastDay, day) === 1 ? progress.streakDays + 1 : 1;
+      progress.lastDay = day;
+      progress.best.streak = Math.max(progress.best.streak, progress.streakDays);
+    }
+    progress.lastStudiedAt = now.toISOString();
+    if (!progress.createdAt) progress.createdAt = progress.lastStudiedAt;
+    var newly = evaluateAchievements(progress);
+    return {
+      adult: true,
+      tasks: results.length,
+      correct: correct,
+      firstTries: firstTries,
+      accuracy: Math.round(ratio * 100),
+      xp: bonus,
+      streak: progress.adult ? progress.adult.streak : 0,
+      bestStreak: progress.adult ? progress.adult.bestStreak : 0,
+      rounds: progress.adult ? progress.adult.rounds : 0,
+      minutes: progress.adult ? progress.adult.minutes : 0,
+      level: progress.level,
+      praise: ratio >= 0.8 ? 'Отличная работа. Голова ясная.'
+        : ratio >= 0.5 ? 'Хорошо. Продолжай в том же темпе.'
+          : 'Главное — не спешить. Разберём спокойно.',
+      newly: newly
+    };
+  }
+
   function evaluateAchievements(progress) {
     var newly = [];
     var now = new Date().toISOString();
@@ -1090,9 +1200,11 @@
     sanitize: sanitize,
     makeRound: makeRound,
     buildTask: buildTask,
+    buildAdultTask: buildAdultTask,
     check: check,
     applyTask: applyTask,
     finishRound: finishRound,
+    finishAdultRound: finishAdultRound,
     evaluateAchievements: evaluateAchievements,
     titleFor: titleFor,
     nextTitle: nextTitle,

@@ -1205,3 +1205,81 @@ h1, h2, h3, p { margin: 0; }
 @media (min-height: 900px) {
   .task-card:has(.keypad) { min-height: 0; }
 }
+
+/* ======================================================== ВЗРОСЛЫЙ РЕЖИМ ==
+   Тренировка мозга для 60+: крупнее текст и кнопки, спокойнее подача.
+   Класс .adult висит на корне экрана, поэтому правила не задевают
+   детскую часть и работают на всех взрослых экранах сразу.
+   ========================================================================= */
+.adult .task-title { font-size: clamp(30px, 5.4vw, 56px); }
+/* Текстовая задача — это целые предложения: крупно, но не в плакатный кегль. */
+.adult .task-title.wrap { font-size: clamp(22px, 3.1vw, 34px); line-height: 1.42; letter-spacing: -0.2px; }
+.adult-task-title { letter-spacing: -0.4px; }
+.adult .key-btn { min-height: clamp(62px, 8.4vh, 82px); font-size: 32px; border-radius: 20px; }
+.adult .key-btn.del { font-size: 18px; letter-spacing: -0.2px; }
+@media (max-width: 420px) { .adult .key-btn.del { font-size: 15px; } }
+.adult .choice-btn { min-height: 96px; }
+.adult .choice-value { font-size: clamp(30px, 4.6vw, 40px); }
+.adult .task-card { padding: 30px 32px; }
+.adult .btn { font-size: 17px; }
+.adult .btn.primary.big { padding: 20px 36px; font-size: 19px; }
+
+.adult-title { font-size: clamp(30px, 4.2vw, 46px); }
+.adult-sub { font-size: 17.5px; line-height: 1.55; max-width: 46ch; }
+.adult-note { font-size: 15px; color: var(--ink-soft); margin: 4px 0 0; }
+.adult .grade-note { font-size: 14.5px; }
+.adult .grade-name { font-size: 19px; }
+.grade-emoji { font-size: 26px; line-height: 1; margin-bottom: 2px; }
+.adult-card { padding: 22px 20px; }
+.adult-groups .grade-grid { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.adult-back { margin: 6px auto 0; display: block; }
+
+/* Шапка раунда: «Задание N», счёт верных и «Закончить» в одну спокойную строку */
+.adult-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.adult-progress { display: flex; align-items: baseline; gap: 10px; margin-right: auto; }
+.adult-count { font-size: 15px; font-weight: 800; color: var(--ink-soft); letter-spacing: 0.2px; }
+.adult-score { font-size: 15px; font-weight: 800; color: #1f9d63; }
+.adult-finish { min-height: 40px; padding: 8px 16px; font-size: 14px !important; }
+.adult-stop { margin: 0 auto; display: block; color: var(--ink-soft); }
+.adult-feedback { font-size: 19px !important; font-weight: 800; color: #1f8f5b !important; }
+
+/* Итог тренировки: три крупные метрики вместо звёзд */
+.adult-result { max-width: 720px; margin: 0 auto; text-align: center; }
+.adult-result-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 22px 0 8px; }
+.adult-metric {
+  background: rgba(255, 255, 255, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 18px;
+  padding: 18px 10px;
+}
+.adult-metric-value { font-family: var(--font-display); font-size: clamp(24px, 3.2vw, 32px); font-weight: 800; }
+.adult-metric-label { font-size: 13.5px; font-weight: 700; color: var(--ink-soft); margin-top: 4px; }
+.adult-praise { font-size: 17px; color: var(--ink-soft); margin: 14px 0 6px; }
+.adult-stats { display: grid; gap: 14px; }
+
+/* Плашка «запомните числа»: числа крупно, таймер спокойный */
+.memory-flash { text-align: center; }
+.memory-title { font-size: 17px; font-weight: 800; color: var(--ink-soft); letter-spacing: 0.4px; text-transform: uppercase; }
+.memory-numbers { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; margin: 26px 0 18px; }
+.memory-num {
+  font-family: var(--font-display);
+  font-size: clamp(40px, 7vw, 64px);
+  font-weight: 800;
+  padding: 10px 18px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  animation: pop 0.4s ease both;
+}
+.memory-timer { font-size: 15px; font-weight: 800; color: var(--ink-faint); }
+.memory-bar { height: 10px; border-radius: 999px; background: rgba(124, 92, 255, 0.16); overflow: hidden; margin: 14px auto 0; max-width: 320px; }
+.memory-fill { height: 100%; width: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent-1), var(--accent-2)); animation: memory-drain linear forwards; }
+@keyframes memory-drain { from { width: 100%; } to { width: 0%; } }
+
+@media (max-width: 560px) {
+  .adult-result-stats { grid-template-columns: 1fr; }
+  .adult .task-card { padding: 20px 16px; }
+  .adult-groups .grade-grid { grid-template-columns: 1fr; }
+  .memory-numbers { gap: 10px; }
+  .memory-num { font-size: 38px; padding: 8px 14px; }
+}

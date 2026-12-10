@@ -80,7 +80,7 @@
     var logo = el('div', 'logo-wrap');
     logo.appendChild(el('span', 'logo', content.app.logo));
     logo.appendChild(el('span', 'logo-dot', '.'));
-    logo.appendChild(el('span', 'logo-sub', 'математика'));
+    logo.appendChild(el('span', 'logo-sub', progress.mode === 'adult' ? 'тренировка для головы' : 'математика'));
     logo.title = content.app.tagline;
     bar.appendChild(logo);
 
@@ -123,7 +123,9 @@
     xp.setAttribute('aria-label', 'Опыт');
     xp.appendChild(el('span', 'badge-text', progress.xp + ' XP'));
     right.appendChild(xp);
-    if (progress.streakDays > 0) {
+    // Детская «серия дней» во взрослом режиме не нужна: там свой счётчик
+    // тренировок, а «1 день» в шапке выглядит как награда из садика.
+    if (progress.streakDays > 0 && progress.mode !== 'adult') {
       var streak = el('span', 'badge streak-badge');
       streak.appendChild(el('span', 'ico'));
       streak.appendChild(el('span', 'badge-text', progress.streakDays + ' ' + content.plural(progress.streakDays, 'день', 'дня', 'дней')));
@@ -278,7 +280,25 @@
     return s.root;
   }
 
+  /**
+   * Кто зашёл: ребёнок из профиля хаба или сам взрослый.
+   * Хаб отдаёт профиль ребёнка; если в нём нет детского признака
+   * (нет имени ребёнка / указан взрослый), открываем взрослый режим.
+   * Разметка профиля может отличаться между версиями хаба, поэтому
+   * проверяем несколько полей и оставляем ручное переключение.
+   */
+  function adultByProfile() {
+    if (!profile) return false;
+    if (profile.adult === true || profile.isAdult === true) return true;
+    if (profile.kind === 'adult' || profile.type === 'adult' || profile.role === 'adult') return true;
+    // Ребёнок всегда заводится с именем; профиль без имени — взрослый.
+    var kids = Array.isArray(profile.children) ? profile.children : null;
+    if (kids && kids.length === 0 && !profile.name) return true;
+    return false;
+  }
+
   function renderHome() {
+    if (progress.mode === 'adult' || adultByProfile()) return renderAdultHome();
     screen('home');
     var s = shell('home');
     var main = s.main;
@@ -309,6 +329,20 @@
       startRound({ focus: engine.suggestedSkill(progress) });
     });
     actions.appendChild(again);
+    var adult = el('button', 'btn ghost');
+    adult.type = 'button';
+    adult.dataset.adult = '1';
+    adult.appendChild(el('span', 'btn-emoji', '🧠'));
+    adult.appendChild(el('span', null, 'Взрослым'));
+    adult.title = 'Тренировка для взрослых: счёт, логика, память';
+    on(adult, 'click', function () {
+      audio.unlock();
+      audio.play('tap');
+      progress.mode = 'adult';
+      persist();
+      showScreen(renderAdultHome());
+    });
+    actions.appendChild(adult);
     left.appendChild(actions);
     hero.appendChild(left);
 
@@ -850,13 +884,24 @@
     }
     var firstTry = view.attempts === 0;
     var isLast = view.index === view.tasks.length - 1;
-    var feedback = document.getElementById('feedback');
-    if (feedback) {
-      feedback.className = 'feedback success';
-      feedback.textContent = firstTry ? '🎉 ' + pick(content.praise.correct) : '💪 ' + pick(content.praise.helped);
+    if (view.adultRound) {
+      var abox = document.getElementById('feedback');
+      if (abox) {
+        abox.hidden = false;
+        abox.className = 'feedback success adult-feedback';
+        abox.textContent = firstTry ? '✔ Верно' : '✔ Верно, спасибо за терпение';
+      }
+      say('Верно');
+      speakVerdict('Верно');
+    } else {
+      var feedback = document.getElementById('feedback');
+      if (feedback) {
+        feedback.className = 'feedback success';
+        feedback.textContent = firstTry ? '🎉 ' + pick(content.praise.correct) : '💪 ' + pick(content.praise.helped);
+      }
+      say(firstTry ? pick(content.praise.correct) : 'Теперь верно!');
+      speakVerdict(firstTry ? pick(content.praise.correctSpoken) : 'Теперь верно!');
     }
-    say(firstTry ? pick(content.praise.correct) : 'Теперь верно!');
-    speakVerdict(firstTry ? pick(content.praise.correctSpoken) : 'Теперь верно!');
     record({ correct: true, firstTry: firstTry, revealed: false, seconds: secondsOnTask() });
     var next = setNext(isLast ? 'Завершить' : 'Дальше');
     if (next) next.focus();
@@ -997,6 +1042,9 @@
     if (!next) return null;
     next.hidden = false;
     next.classList.remove('is-hidden');
+    // Во взрослом раунде заданий «наперёд» нет: всегда «Дальше», а
+    // закончить можно отдельной кнопкой в любой момент.
+    if (view.adultRound) text = 'Дальше';
     if (text) next.textContent = text;
     return next;
   }
@@ -1067,6 +1115,344 @@
         box.textContent = 'Ещё не пара. Посмотри на пример и его ответ.';
       }
     }
+  }
+
+
+  // ============================================================ ВЗРОСЛЫЙ ===
+  /*
+   * Взрослый режим — тренировка мозга для 60+.
+   *
+   * Отдельный набор экранов, а не «ещё один класс» в детской сетке: у этой
+   * аудитории другие ожидания — крупный текст, никаких звёзд и «весёлых»
+   * похвал, раунд без принудительных пяти заданий и кнопка «Закончить»,
+   * которая всегда под рукой.
+   */
+  function adultMode() {
+    return progress.mode === 'adult';
+  }
+
+  /** Крупный шрифт включается классом на корне — так проще, чем на каждом узле. */
+  function adultClass(node) {
+    if (adultMode()) node.classList.add('adult');
+    return node;
+  }
+
+  function renderAdultHome() {
+    screen('adult');
+    var s = shell('home');
+    var main = s.main;
+    adultClass(s.root);
+
+    var hero = el('section', 'glass hero hero--adult');
+    var left = el('div', 'hero-left');
+    left.appendChild(el('h1', 'hero-title adult-title', 'Тренировка для головы'));
+    left.appendChild(el('p', 'hero-sub adult-sub',
+      'Спокойные задания без таймера: устный счёт, логика и память, бытовые задачи. Раунд идёт, пока вам нравится, — в любой момент можно закончить.'));
+    var actions = el('div', 'hero-actions');
+    var play = el('button', 'btn primary big adult-btn');
+    play.type = 'button';
+    play.appendChild(el('span', 'btn-emoji', '🧠'));
+    play.appendChild(el('span', null, 'Начать тренировку'));
+    on(play, 'click', function () {
+      audio.unlock();
+      audio.play('tap');
+      startAdultRound();
+    });
+    actions.appendChild(play);
+    left.appendChild(actions);
+
+    var note = el('p', 'adult-note', 'Ошибка — не провал. Программа подстроит сложность и повторит тему.');
+    left.appendChild(note);
+    hero.appendChild(left);
+
+    var right = el('div', 'hero-right adult-stats');
+    var st = progress.adult || { rounds: 0, correct: 0, tasks: 0, bestStreak: 0, minutes: 0 };
+    [
+      { emoji: '🎯', value: st.tasks ? Math.round((st.correct / st.tasks) * 100) + '%' : '—', label: 'верных ответов' },
+      { emoji: '🔥', value: st.bestStreak || 0, label: 'лучшая серия подряд' },
+      { emoji: '📅', value: st.rounds || 0, label: 'тренировок' }
+    ].forEach(function (item) {
+      var c = el('div', 'stat-card');
+      c.appendChild(el('div', 'stat-emoji', item.emoji));
+      c.appendChild(el('div', 'stat-value', String(item.value)));
+      c.appendChild(el('div', 'stat-label', item.label));
+      right.appendChild(c);
+    });
+    hero.appendChild(right);
+    main.appendChild(hero);
+
+    // Направления: можно начать сразу с конкретного
+    var box = el('section', 'glass grades adult-groups');
+    var gh = el('div', 'section-head');
+    gh.appendChild(el('h2', 'section-title', 'Направления'));
+    gh.appendChild(el('span', 'section-note', 'Сложность подстраивается сама'));
+    box.appendChild(gh);
+    var grid = el('div', 'grade-grid adult-grid');
+    Schet.adult.groups().forEach(function (g) {
+      var card = el('button', 'grade-card glass-soft adult-card');
+      card.type = 'button';
+      card.appendChild(el('span', 'grade-emoji', g.emoji));
+      card.appendChild(el('span', 'grade-name', g.label));
+      card.appendChild(el('span', 'grade-note', g.note));
+      on(card, 'click', function () {
+        audio.play('tap');
+        startAdultRound({ focus: g.skills[0], group: g.id });
+      });
+      grid.appendChild(card);
+    });
+    box.appendChild(grid);
+    main.appendChild(box);
+
+    var back = el('button', 'btn ghost adult-back', '← Детский режим');
+    back.type = 'button';
+    on(back, 'click', function () {
+      progress.mode = 'kid';
+      persist();
+      go('home');
+    });
+    main.appendChild(back);
+    return s.root;
+  }
+
+  /*
+   * Раунд взрослого режима. Задания не готовятся пачкой: следующее
+   * генерируется в момент перехода, поэтому раунд может длиться сколько
+   * угодно. view.tasks заполняется лениво, view.done — сколько уже решено.
+   */
+  function startAdultRound(opts) {
+    opts = opts || {};
+    var r = rngNow();
+    view.adultRound = true;
+    view.adultFocus = opts.focus || null;
+    view.adultGroup = opts.group || null;
+    view.tasks = [];
+    view.index = 0;
+    view.attempts = 0;
+    view.results = [];
+    view.summary = null;
+    view.pendingBadges = [];
+    view.finished = false;
+    view.t0 = Date.now();
+    view.adultStart = Date.now();
+    view.locked = false;
+    view.lastSkill = null;
+    showAdultTask();
+  }
+
+  function nextAdultTask() {
+    var r = rngNow();
+    var t = null;
+    var guard = 0;
+    while (!t && guard++ < 6) {
+      t = Schet.adult.nextTask(progress, r, {
+        focus: view.adultFocus,
+        exclude: view.lastSkill
+      });
+      if (!t) view.adultFocus = null; // на случай неизвестного навыка
+    }
+    if (!t) return null;
+    view.lastSkill = t.skillId;
+    return t;
+  }
+
+  function showAdultTask() {
+    speech.stop();
+    view.attempts = 0;
+    revealArmed = false;
+    view.locked = false;
+    view.chosen = null;
+    view.typed = '';
+    view.comparePick = null;
+    view.pairs = { picked: null, done: [], wrong: [] };
+    if (!view.tasks[view.index]) {
+      var t = nextAdultTask();
+      if (!t) return finishAdult();
+      view.tasks[view.index] = t;
+    }
+    view.task = view.tasks[view.index];
+    showScreen(renderAdultPlay());
+    // Память: сначала показываем числа, потом задаём вопрос.
+    if (view.task.memoryOnLoad) {
+      startMemoryFlash(view.task);
+      return;
+    }
+    say(view.task.speak || view.task.prompt);
+    autoSpeak(view.task);
+  }
+
+  /** Плашка «запомни числа» с обратным отсчётом, затем обычная карточка. */
+  function startMemoryFlash(task) {
+    var ms = task.memoryOnLoad;
+    var host = app && app.querySelector('.task-card');
+    if (!host) return;
+    // На время показа числа — только они: визуально чисто, без вариантов.
+    while (host.firstChild) host.removeChild(host.firstChild);
+    host.classList.add('memory-flash');
+    var top = el('div', 'memory-title', 'Запомните числа');
+    host.appendChild(top);
+    var row = el('div', 'memory-numbers');
+    ms.numbers.forEach(function (n) {
+      row.appendChild(el('span', 'memory-num', String(n)));
+    });
+    host.appendChild(row);
+    var timer = el('div', 'memory-timer', 'Исчезнут через ' + ms.seconds + ' с');
+    host.appendChild(timer);
+    var left = ms.seconds;
+    var bar = el('div', 'memory-bar');
+    var fill = el('div', 'memory-fill');
+    fill.style.animationDuration = ms.seconds + 's';
+    bar.appendChild(fill);
+    host.appendChild(bar);
+    say('Запомните числа: ' + ms.numbers.join(', '));
+    autoSpeak({ speak: 'Запомните числа: ' + ms.numbers.join(', ') });
+    var tick = global.setInterval(function () {
+      left -= 1;
+      if (timer) timer.textContent = left > 0 ? ('Исчезнут через ' + left + ' с') : 'Прячем…';
+    }, 1000);
+    var done = global.setTimeout(function () {
+      global.clearInterval(tick);
+      if (view.task !== task || view.locked) return;
+      showScreen(renderAdultPlay());
+      say(task.speak && task.speak.indexOf('Запомни') === 0 ? task.prompt : task.prompt);
+      autoSpeak(task);
+    }, ms.seconds * 1000);
+    view.memoryTimer = done;
+    view.memoryTick = tick;
+  }
+
+  function renderAdultPlay() {
+    screen('adult-play');
+    var s = shell(null);
+    adultClass(s.root);
+    var main = s.main;
+    var task = view.task;
+
+    var bar = el('div', 'round-bar adult-bar');
+    var left = el('div', 'adult-progress');
+    var solved = view.index + (view.locked ? 1 : 0);
+    left.appendChild(el('span', 'adult-count', (solved === 0 ? 'Первое задание' : 'Задание ' + (solved + 1))));
+    var rightNow = view.results.filter(function (r) { return r.correct; }).length;
+    left.appendChild(el('span', 'adult-score', '✓ ' + rightNow));
+    bar.appendChild(left);
+    var skill = el('span', 'badge accent skill-badge');
+    skill.appendChild(el('span', null, task.emoji + ' ' + task.skillName));
+    bar.appendChild(skill);
+    var quit = el('button', 'btn ghost small adult-finish', 'Закончить');
+    quit.type = 'button';
+    quit.title = 'Завершить тренировку и посмотреть итог';
+    on(quit, 'click', function () {
+      if (view.results.length) finishAdult();
+      else go('home');
+    });
+    bar.appendChild(quit);
+    main.appendChild(bar);
+
+    var card = el('section', 'glass task-card task-card--play adult-task');
+    var promptRow = el('div', 'prompt-row');
+    var isEquation = /[=+−×÷]/.test(task.prompt);
+    promptRow.appendChild(el('div', 'task-title adult-task-title' + (isEquation ? '' : ' wrap'), task.prompt));
+    var listen = listenButton(task);
+    if (listen) promptRow.appendChild(listen);
+    card.appendChild(promptRow);
+
+    var area = el('div', 'answer-area');
+    if (task.kind === 'choice') area.appendChild(choiceBoard());
+    else if (task.kind === 'input') area.appendChild(inputBoard());
+    else if (task.kind === 'compare') area.appendChild(signBoard());
+    card.appendChild(area);
+
+    var feedback = el('div', 'feedback');
+    feedback.id = 'feedback';
+    feedback.hidden = true;
+    card.appendChild(feedback);
+
+    var chip = taskHintChip();
+    card.appendChild(chip);
+    main.appendChild(card);
+
+    var actions = el('div', 'play-actions');
+    var next = el('button', 'btn primary big next-btn adult-btn');
+    next.type = 'button';
+    next.id = 'next-btn';
+    next.textContent = 'Дальше';
+    next.hidden = true;
+    next.classList.add('is-hidden');
+    on(next, 'click', function () {
+      if (!view.locked) {
+        showFeedback('hint', 'Сначала ответьте — можно выбрать вариант или открыть его.');
+        return;
+      }
+      view.index += 1;
+      showAdultTask();
+    });
+    actions.appendChild(next);
+
+    var stop = el('button', 'btn ghost small adult-stop', 'Закончить тренировку');
+    stop.type = 'button';
+    on(stop, 'click', function () {
+      if (view.results.length) finishAdult();
+      else go('home');
+    });
+    actions.appendChild(stop);
+    main.appendChild(actions);
+    if (view.locked) setNext('Дальше');
+    return s.root;
+  }
+
+  /** Подсказка «открыть ответ» во взрослом режиме — та же кнопка-чип. */
+  function finishAdult() {
+    if (view.finished) return;
+    view.finished = true;
+    speech.stop();
+    if (view.memoryTimer) global.clearTimeout(view.memoryTimer);
+    if (view.memoryTick) global.clearInterval(view.memoryTick);
+    var seconds = Math.round((Date.now() - (view.adultStart || view.t0)) / 1000);
+    var summary = engine.finishAdultRound(progress, view.results.slice(), { seconds: seconds });
+    view.summary = summary;
+    persist();
+    audio.play('finish');
+    showScreen(renderAdultResult(summary));
+  }
+
+  function renderAdultResult(summary) {
+    screen('adult-result');
+    var s = shell(null);
+    adultClass(s.root);
+    var main = s.main;
+    var card = el('section', 'glass result-card adult-result');
+    card.appendChild(el('h2', 'result-title adult-title', summary.accuracy >= 80 ? 'Хорошая работа' : 'Тренировка закончена'));
+
+    var stats = el('div', 'adult-result-stats');
+    [
+      { v: summary.correct + ' / ' + summary.tasks, l: 'верных ответов' },
+      { v: summary.accuracy + '%', l: 'точность' },
+      { v: '+' + summary.xp, l: 'опыта' }
+    ].forEach(function (item) {
+      var b = el('div', 'adult-metric');
+      b.appendChild(el('div', 'adult-metric-value', item.v));
+      b.appendChild(el('div', 'adult-metric-label', item.l));
+      stats.appendChild(b);
+    });
+    card.appendChild(stats);
+    card.appendChild(el('p', 'adult-praise', summary.praise));
+
+    var actions = el('div', 'hero-actions');
+    var again = el('button', 'btn primary big adult-btn');
+    again.type = 'button';
+    again.textContent = 'Ещё одна тренировка';
+    on(again, 'click', function () {
+      audio.play('tap');
+      startAdultRound({});
+    });
+    actions.appendChild(again);
+    var home = el('button', 'btn ghost');
+    home.type = 'button';
+    home.textContent = 'На главную';
+    on(home, 'click', function () { go('home'); });
+    actions.appendChild(home);
+    card.appendChild(actions);
+    main.appendChild(card);
+    return s.root;
   }
 
   // ------------------------------------------------------------ финиш -----

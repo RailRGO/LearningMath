@@ -191,6 +191,79 @@
     }
   };
 
+
+  /*
+   * Взрослый набор: тренировка мозга для 60+.
+   * Три направления — устный счёт, логика, бытовые задачи.
+   * grade: 0 — значит «не детский класс», такие навыки попадают только
+   * в пул взрослого режима.
+   */
+  var adultSkills = {
+    mental: {
+      name: 'Счёт в уме', emoji: '🧮', grade: 0, modes: ['choice', 'input'],
+      hint: 'Считай слева направо, держи в голове промежуточный результат.',
+      group: 'Счёт'
+    },
+    mental2: {
+      name: 'Сложный счёт', emoji: '⚡', grade: 0, modes: ['input', 'choice'],
+      hint: 'Разбей на круглые числа: 47 + 38 = 47 + 40 − 2.',
+      group: 'Счёт'
+    },
+    percent: {
+      name: 'Проценты', emoji: '💯', grade: 0, modes: ['choice', 'input'],
+      hint: '10% — это десятая часть. Скидка 20% — вычитаем пятую часть.',
+      group: 'Счёт'
+    },
+    money: {
+      name: 'Деньги', emoji: '🛒', grade: 0, modes: ['choice', 'input'],
+      hint: 'Сначала посчитай общую сумму, потом сдачу.',
+      group: 'Счёт'
+    },
+    seq: {
+      name: 'Числовые ряды', emoji: '🔗', grade: 0, modes: ['choice', 'input'],
+      hint: 'Посмотри, на сколько каждое число больше предыдущего.',
+      group: 'Логика'
+    },
+    odd: {
+      name: 'Найди лишнее', emoji: '🔍', grade: 0, modes: ['choice'],
+      hint: 'Найди, что общего у трёх чисел и чего нет у четвёртого.',
+      group: 'Логика'
+    },
+    analog: {
+      name: 'Закономерности', emoji: '🌀', grade: 0, modes: ['choice', 'input'],
+      hint: 'Проверь, что делают с первым числом, и повтори с третьим.',
+      group: 'Логика'
+    },
+    memory: {
+      name: 'Память', emoji: '🧩', grade: 0, modes: ['choice'],
+      hint: 'Смотри на числа не торопясь, потом проверь себя.',
+      group: 'Логика'
+    },
+    clock: {
+      name: 'Время', emoji: '🕰️', grade: 0, modes: ['choice', 'input'],
+      hint: 'Считаем от целого часа: 14:50 — это 15:00 без десяти минут.',
+      group: 'Быт'
+    },
+    measure: {
+      name: 'Величины', emoji: '📐', grade: 0, modes: ['choice', 'input'],
+      hint: 'Приведи всё к одной единице, потом считай.',
+      group: 'Быт'
+    },
+    shop: {
+      name: 'Покупки', emoji: '🏪', grade: 0, modes: ['choice'],
+      hint: 'Сколько стоит вся покупка? Хватит ли денег?',
+      group: 'Быт'
+    }
+  };
+  Object.keys(adultSkills).forEach(function (id) { skills[id] = adultSkills[id]; });
+
+  /* Порядок плиток на экране взрослого режима. */
+  var adultGroups = [
+    { id: 'Счёт', label: 'Устный счёт', note: 'Считать в уме без бумаги', emoji: '🧮' },
+    { id: 'Логика', label: 'Логика и память', note: 'Ряды, закономерности, внимание', emoji: '🧩' },
+    { id: 'Быт', label: 'Бытовые задачи', note: 'Деньги, время, величины', emoji: '🏪' }
+  ];
+
   /* Названия уровней опыта (XP). Последний повторяется дальше. */
   var titles = [
     { at: 0, name: 'Искорка' },
@@ -203,14 +276,34 @@
     { at: 3000, name: 'Профессор счёта' }
   ];
 
+  /* Титулы взрослого режима: без «детских» ноток, но с уважением. */
+  var adultTitles = [
+    { at: 0, name: 'Начинающий' },
+    { at: 120, name: 'Размялся' },
+    { at: 300, name: 'В форме' },
+    { at: 600, name: 'Ясная голова' },
+    { at: 1000, name: 'Острый ум' },
+    { at: 1500, name: 'Твёрдая память' },
+    { at: 2200, name: 'Мастер счёта' },
+    { at: 3000, name: 'Хранитель порядка' }
+  ];
+
   /* Опыт за раунд: 5 заданий, звезда и бонус за завершение. */
   var scoring = {
     firstTry: 10,
     helped: 6,
     finish: 10,
     star: 5,
-    tasksPerRound: 5
+    tasksPerRound: 5,
+    // Взрослый режим не ограничен пятью: раунд идёт, пока не нажмут «Закончить».
+    adultTasksPerRound: 10
   };
+
+  var adultAchievements = [
+    { id: 'adultFirst', emoji: '🌤️', title: 'Первая разминка', hint: 'Заверши тренировку в взрослом режиме', test: function (s) { return (s.adult && s.adult.rounds || 0) >= 1; } },
+    { id: 'adultTen', emoji: '💎', title: 'Десять без ошибок', hint: 'Десять верных ответов подряд с первого раза', test: function (s) { return (s.adult && s.adult.bestStreak || 0) >= 10; } },
+    { id: 'adultMentor', emoji: '🧭', title: 'Своя рутина', hint: 'Пять тренировок взрослого режима', test: function (s) { return (s.adult && s.adult.rounds || 0) >= 5; } }
+  ];
 
   var achievements = [
     {
@@ -325,8 +418,11 @@
     grades: grades,
     skills: skills,
     titles: titles,
+    adultTitles: adultTitles,
+    adultGroups: adultGroups,
     scoring: scoring,
     achievements: achievements,
+    adultAchievements: adultAchievements,
     praise: praise,
     mascot: mascot,
     app: {
