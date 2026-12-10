@@ -145,6 +145,29 @@ function ok(c,m){ if(!c){ console.log('FAIL:',m); fails++; } }
   ok(p1 && p1.xp>0,'xp gained');
   ok(p1 && ((p1.totalMinutes||0)>0 || (p1.totals.seconds||0)>0),'time recorded');
 
+  // озвучка: speak() не должен глушить очередь cancel() перед высказыванием
+  const voice = (function(){
+    const log=[];
+    const fake={
+      getVoices(){ return [{name:'Ru',lang:'ru-RU',localService:true}]; },
+      speak(u){ log.push({type:'speak', text:u.text}); },
+      cancel(){ log.push({type:'cancel'}); },
+      pause(){}, resume(){}, paused:false,
+      addEventListener(t,cb){ if(t==='voiceschanged') setTimeout(cb,5); }, removeEventListener(){}
+    };
+    const hadSynth=window.speechSynthesis, hadUtt=window.SpeechSynthesisUtterance;
+    Object.defineProperty(window,'speechSynthesis',{value:fake,configurable:true,writable:true});
+    Object.defineProperty(window,'SpeechSynthesisUtterance',{value:function T(t){ this.text=t; },configurable:true,writable:true});
+    // перезагружаем модуль речи на подделке не будем: вызываем через новый инстанс
+    const before={speech:window.Schet.speech};
+    window.Schet.speech.speak('тест озвучки');
+    Object.defineProperty(window,'speechSynthesis',{value:hadSynth,configurable:true,writable:true});
+    Object.defineProperty(window,'SpeechSynthesisUtterance',{value:hadUtt,configurable:true,writable:true});
+    return log;
+  })();
+  ok(!(voice.length>=2 && voice[voice.length-2].type==='cancel' && voice[voice.length-1].type==='speak'),
+    'озвучка не глушится cancel() прямо перед speak(): '+JSON.stringify(voice));
+
   // рисунок не должен врать условию: «12 яблок +3» при 15 яблоках
   const lie=(function(){
     const V=window.Schet.visuals;

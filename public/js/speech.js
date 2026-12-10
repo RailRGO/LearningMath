@@ -67,7 +67,9 @@
     lastError = null;
     if (!enabled || !supported() || !text) { if (done) done('unsupported'); return; }
     warm();
-    stop();
+    // ВАЖНО: не зовём cancel() здесь. В Chrome cancel() непосредственно перед
+    // speak() оставляет очередь пустой — самая частая причина «звука нет».
+    // Если что-то уже говорит, просто ставим новую фразу в очередь.
     var clean = String(text)
       .replace(/[×x✕]/g, ' умножить на ')
       .replace(/÷/g, ' делить на ')
@@ -103,6 +105,22 @@
   function stop() {
     if (!synth) return;
     try { synth.cancel(); } catch (e) { /* ignore */ }
+    // после cancel Chrome иногда «залипает» в paused — толкаем его
+    try { if (synth.paused) synth.resume(); } catch (e) { /* ignore */ }
+  }
+
+  /** Диагностика для кнопки/тестов: что видит браузер. */
+  function diagnose() {
+    var voices = [];
+    try { voices = (synth && synth.getVoices()) || []; } catch (e) { voices = []; }
+    return {
+      supported: supported(),
+      enabled: enabled,
+      voices: voices.length,
+      ru: voices.filter(function (v) { return /^ru/i.test(v.lang || ''); }).length,
+      picked: pickVoice() ? (pickVoice().name + ' / ' + pickVoice().lang) : null,
+      error: lastError
+    };
   }
 
   function setEnabled(value) {
@@ -134,6 +152,7 @@
     setEnabled: setEnabled,
     whenReady: whenReady,
     error: error,
+    diagnose: diagnose,
     onVoices: onVoices,
     onEnd: onEnd
   };

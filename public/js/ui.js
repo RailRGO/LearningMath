@@ -130,24 +130,59 @@
       streak.title = 'Дней подряд';
       right.appendChild(streak);
     }
-    var soundBtn = el('button', 'icon-btn sound-btn' + (progress.settings.sound ? '' : ' off'));
+    // Один переключатель на два смысла сразу: звуки эффектов и голос.
+    // Долгое нажатие/Alt+клик отключает только голос — удобно в классе.
+    var voicePref = progress.settings.voice !== false;
+    var soundBtn = el('button', 'icon-btn sound-btn' + (progress.settings.sound !== false ? '' : ' off'));
     soundBtn.type = 'button';
-    soundBtn.appendChild(el('span', 'ico-sound'));
-    soundBtn.setAttribute('aria-label', 'Звук');
-    soundBtn.title = 'Звук';
-    on(soundBtn, 'click', function () {
+    var sIcon = el('span', 'ico-sound');
+    sIcon.appendChild(el('span'));
+    sIcon.appendChild(el('span'));
+    soundBtn.appendChild(sIcon);
+    function describe() {
+      var on = progress.settings.sound !== false;
+      var voice = progress.settings.voice !== false;
+      soundBtn.classList.toggle('off', !on);
+      soundBtn.classList.toggle('voice-off', on && !voice);
+      soundBtn.setAttribute('aria-label', !on ? 'Звук выключен' : voice ? 'Звук и голос включены' : 'Звуки есть, голос выключен');
+      soundBtn.title = !on
+        ? 'Звук выключен — нажми, чтобы включить'
+        : voice
+          ? 'Звук и голос включены. Alt+клик — выключить только голос'
+          : 'Звуки есть, голос выключен. Alt+клик — включить голос';
+    }
+    describe();
+    on(soundBtn, 'click', function (e) {
+      // Alt+клик (или долгое нажатие на планшете) — только голос
+      if (e && (e.altKey || e.shiftKey)) {
+        progress.settings.voice = progress.settings.voice === false;
+        voicePref = progress.settings.voice;
+        applyPrefs();
+        persist();
+        describe();
+        if (progress.settings.voice === false) {
+          speech.stop();
+          say('Голос выключен');
+        } else {
+          say('Голос включён');
+          speakVerdict('Голос включён');
+        }
+        return;
+      }
       var on = progress.settings.sound === false; // сейчас выключено → включаем
       progress.settings.sound = on;
+      if (on) progress.settings.voice = true;
+      voicePref = progress.settings.voice;
       applyPrefs();
       persist();
-      soundBtn.classList.toggle('off', !on);
-      soundBtn.setAttribute('aria-label', on ? 'Звук включён' : 'Звук выключен');
-      soundBtn.title = on ? 'Звук включён — нажми, чтобы выключить' : 'Звук выключен — нажми, чтобы включить';
+      describe();
       if (on) {
         audio.unlock();
         audio.play('correct');
         say('Звук включён');
+        speakVerdict('Звук включён');
       } else {
+        speech.stop();
         say('Звук выключен');
       }
     });
@@ -427,6 +462,7 @@
     showScreen(renderPlay());
     var prompt = view.task.story ? view.task.story : view.task.prompt;
     say('Задание ' + (view.index + 1) + ' из ' + view.tasks.length + '. ' + prompt);
+    autoSpeak(view.task);
   }
 
   function renderPlay() {
@@ -680,7 +716,16 @@
     if (!value) return;
     audio.play('tap');
     if (engine.check(view.task, value)) {
-      lockAndAdvance(value, null);
+      // зелёная подсветка дисплея ДО перехода: подтверждаем, что ответ принят
+      var field = document.getElementById('input-display');
+      if (field) {
+        field.classList.remove('wrong-soft');
+        field.classList.add('right');
+      }
+      var okKey = app && app.querySelector('.key-btn.ok');
+      if (okKey) okKey.classList.add('accepted');
+      audio.play('correct');
+      setTimeout(function () { lockAndAdvance(value, null); }, 420);
       return;
     }
     var display = document.getElementById('input-display');
@@ -690,6 +735,7 @@
       if (display) display.classList.add('wrong-soft');
       showFeedback('nudge', 'Не совсем. Попробуй ещё раз — можно стереть и ввести заново.');
       say('Не совсем. Попробуй ещё раз.');
+      speakVerdict('Попробуй ещё раз.');
       var hintBtn = document.getElementById('hint-btn');
       if (hintBtn) hintBtn.querySelector('span').textContent = '👀 Показать ответ';
       if (display) display.textContent = '—';
@@ -712,6 +758,7 @@
       audio.play('retry');
       showFeedback('nudge', 'Почти! Попробуй ещё раз. 💡 ' + view.task.hint);
       say('Почти! Попробуй ещё раз.');
+      speakVerdict('Попробуй ещё раз.');
       var hintBtn = document.getElementById('hint-btn');
       if (hintBtn) hintBtn.querySelector('span').textContent = '👀 Показать ответ';
       if (view.task.kind === 'input') {
@@ -807,6 +854,7 @@
       feedback.textContent = firstTry ? '🎉 ' + pick(content.praise.correct) : '💪 ' + pick(content.praise.helped);
     }
     say(firstTry ? pick(content.praise.correct) : 'Теперь верно!');
+    speakVerdict(firstTry ? pick(content.praise.correctSpoken) : 'Теперь верно!');
     record({ correct: true, firstTry: firstTry, revealed: false, seconds: secondsOnTask() });
     var next = setNext(isLast ? 'Завершить' : 'Дальше');
     if (next) next.focus();
@@ -826,6 +874,29 @@
   }
 
 
+  /* Озвучка по ходу раунда.
+     voice — отдельная настройка: некоторые дети занимаются в классе или
+     рядом спит младший, им нужны звуки, но без голоса. */
+  function voiceOn() {
+    return progress.settings.sound !== false && progress.settings.voice !== false;
+  }
+
+  function autoSpeak(task) {
+    if (!voiceOn() || !task) return;
+    speech.whenReady(function (ok) {
+      if (!ok) return;
+      speech.speak(task.speak || task.prompt);
+    });
+  }
+
+  function speakVerdict(text) {
+    if (!voiceOn()) return;
+    speech.whenReady(function (ok) {
+      if (!ok) return;
+      speech.speak(text);
+    });
+  }
+
   /* Кнопка «послушать»: озвучка необязательна, но кнопка должна давать
      понятную обратную связь, даже если браузер не умеет говорить. */
   function listenButton(task) {
@@ -833,7 +904,10 @@
     btn.type = 'button';
     btn.title = 'Послушать задание';
     btn.setAttribute('aria-label', 'Послушать задание');
-    btn.appendChild(el('span', 'ico-sound'));
+    var lIcon = el('span', 'ico-sound');
+    lIcon.appendChild(el('span'));
+    lIcon.appendChild(el('span'));
+    btn.appendChild(lIcon);
     var speaking = false;
     var stopTimer = null;
     function idle() {

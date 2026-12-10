@@ -651,7 +651,13 @@
     generated.story = generated.story || null;
     generated.choices = generated.choices || [];
     generated.id = skillId + '-' + Math.floor(r() * 1e9).toString(36);
-    generated.speak = (generated.story ? generated.story + ' ' : '') + generated.prompt;
+    // Не дублируем промпт, если он уже прозвучал в условии:
+    // «…Сколько стало? Сколько стало?» — типичный пример неудачной озвучки.
+    var said = generated.story || '';
+    var promptTail = (generated.prompt || '').trim();
+    generated.speak = (said && promptTail && said.indexOf(promptTail) !== -1)
+      ? said
+      : (said ? said + ' ' : '') + promptTail;
     // Страховка: клавиатура не должна быть короче ответа, иначе задание
     // становится нерешаемым (например ответ 1000 при лимите 3 цифры).
     if (generated.kind === 'input') {
@@ -793,7 +799,7 @@
       skills: {},
       best: { perfect: 0, streak: 0 },
       achievements: {},
-      settings: { sound: true },
+      settings: { sound: true, voice: true },
       recent: [],
       lastRound: null,
       lastDay: null

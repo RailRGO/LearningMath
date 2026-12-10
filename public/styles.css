@@ -278,23 +278,39 @@ h1, h2, h3, p { margin: 0; }
 .badge .ico { width: 18px; height: 18px; position: relative; display: inline-block; }
 .xp-badge .ico { background: linear-gradient(135deg, #7c5cff, #3ea6ff); border-radius: 6px 8px 6px 8px; transform: skewX(-8deg); }
 .streak-badge .ico { background: linear-gradient(135deg, #ffb84d, #ff7a45); border-radius: 50% 50% 50% 6px; transform: rotate(-45deg); }
-/* иконка звука — общая для кнопки в шапке и «послушать задание» */
-.ico-sound { width: 20px; height: 18px; display: inline-block; position: relative; }
+/* Иконка звука: динамик + звуковые дуги. Без дуг треугольник читался
+   как стрелка «play», поэтому дуги обязательны. */
+.ico-sound { width: 26px; height: 22px; display: inline-block; position: relative; }
+/* Корпус динамика: маленький прямоугольник слева + раструб, который
+   расширяется вправо. Треугольник смотрит ВЛЕВО (border-right), иначе
+   получается кнопка «play». */
 .ico-sound::before {
   content: '';
-  position: absolute; left: 0; top: 5px; width: 6px; height: 8px;
-  background: currentColor; border-radius: 2px;
+  position: absolute; left: 1px; top: 8px; width: 6px; height: 7px;
+  background: currentColor; border-radius: 1px;
 }
 .ico-sound::after {
   content: '';
-  position: absolute; left: 5px; top: 1px;
-  border-left: 9px solid currentColor;
-  border-top: 8px solid transparent;
-  border-bottom: 8px solid transparent;
+  position: absolute; left: 4px; top: 2px;
+  border-right: 11px solid currentColor;
+  border-top: 9px solid transparent;
+  border-bottom: 9px solid transparent;
 }
-.sound-btn.off .ico-sound { opacity: 0.45; }
-.sound-btn.off .ico-sound::after { border-left-color: currentColor; }
-/* «выключено» — рисуем перечёркивание */
+/* две звуковые дуги справа */
+.ico-sound span { position: absolute; border: 2px solid currentColor; border-left-color: transparent; border-top-color: transparent; border-bottom-color: transparent; border-radius: 50%; }
+.ico-sound span:nth-child(1) { left: 17px; top: 7px; width: 4px; height: 8px; }
+.ico-sound span:nth-child(2) { left: 20px; top: 4px; width: 7px; height: 14px; }
+.sound-btn.voice-off .ico-sound span { opacity: 0.25; }
+.sound-btn.voice-off::before {
+  content: '';
+  position: absolute;
+  left: 50%; bottom: 3px;
+  width: 4px; height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.7;
+}
 .sound-btn.off { position: relative; color: #b23a52; }
 .sound-btn.off::after {
   content: '';
@@ -759,7 +775,19 @@ h1, h2, h3, p { margin: 0; }
   letter-spacing: 2px;
   box-shadow: inset 0 2px 10px rgba(76, 63, 132, 0.08);
 }
-.input-display.right { border-color: rgba(47, 207, 154, 0.9); background: rgba(224, 255, 240, 0.85); color: #1d8a5f; }
+.input-display.right {
+  border-color: rgba(47, 207, 154, 0.95);
+  background: linear-gradient(135deg, rgba(47, 207, 154, 0.2), rgba(116, 223, 124, 0.24));
+  color: #157f5b;
+  box-shadow: 0 0 0 4px rgba(47, 207, 154, 0.16);
+  animation: accept 0.42s ease;
+}
+@keyframes accept {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+.key-btn.ok.accepted { background: linear-gradient(135deg, #2fcf9a, #74df7c); box-shadow: 0 6px 18px rgba(47, 207, 154, 0.4); }
 .input-display.wrong-soft { border-color: rgba(255, 184, 77, 0.95); background: rgba(255, 243, 224, 0.9); animation: shake 0.32s ease; }
 .keypad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(6px, 1vh, 10px); width: min(420px, 100%); }
 .key-btn {
