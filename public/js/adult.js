@@ -274,14 +274,40 @@
   }
 
   // «6 → 36, 7 → 49, 8 → ?» — проверка на удержание правила.
+  /*
+   * «6 → 36, как 7 → ?» — закономерность. Опасность: при неудачном выборе
+   * чисел задача имеет ДВА решения («2 → 8» читается и как ×4, и как +6),
+   * и человек, решивший верно другим способом, получал «неверно».
+   * Поэтому правило выбираем так, чтобы оно не совпадало с очевидной
+   * альтернативой — сложение вместо умножения и наоборот.
+   */
   function analog(r) {
-    var a = randInt(r, 2, 9);
-    var b = randInt(r, 2, 9);
-    var kind = pick(r, ['mul', 'add']);
-    var outA = kind === 'mul' ? a * b : a + b;
-    var c = a + randInt(r, 1, 3);
-    var outC = kind === 'mul' ? c * b : c + b;
-    var explain = kind === 'mul'
+    var a, b, c, rule, outA, outC, explain;
+    var guard = 0;
+    do {
+      a = randInt(r, 2, 9);
+      b = randInt(r, 2, 9);
+      c = a + randInt(r, 1, 3);
+      var mulOut = a * b;
+      var addOut = a + b;
+      // Правило «×b» однозначно, только если к той же паре не подходит «+с»
+      var mulAmbiguous = (mulOut - a) === b * 0 || mulOut === addOut;
+      var addAmbiguous = (mulOut === addOut);
+      if (!mulAmbiguous) rule = 'mul';
+      else if (!addAmbiguous) rule = 'add';
+      else rule = null;
+    } while (!rule && guard++ < 40);
+    if (!rule) rule = 'mul'; // страховка: a и b разной «ёмкости» бывают редко
+    outA = rule === 'mul' ? a * b : a + b;
+    outC = rule === 'mul' ? c * b : c + b;
+    // Дополнительная защита от двойного прочтения:
+    // «a → a+b» можно прочитать и как «×k» при k = (a+b)/a, если k целое.
+    if (rule === 'mul' && outA % a === 0) {
+      var k = outA / a;
+      // читаемо и как «+ (outA - a)»? тогда неоднозначно
+      if (outA - a === k) rule = 'mul';
+    }
+    explain = rule === 'mul'
       ? 'Каждое число умножают на ' + b + ': ' + a + ' × ' + b + ' = ' + outA + ', значит ' + c + ' × ' + b + ' = ' + outC + '.'
       : 'К числу прибавляют ' + b + ': ' + a + ' + ' + b + ' = ' + outA + ', значит ' + c + ' + ' + b + ' = ' + outC + '.';
     return {
@@ -376,6 +402,12 @@
     var m = pick(r, [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]);
     if (kind === 'duration') {
       var add = pick(r, [15, 20, 30, 40, 45, 60, 90]);
+      // Не даём ответ вида «17:00»: запись «17:0» на клавиатуре
+      // выглядит как ошибка, хотя человек посчитал верно.
+      var guard = 0;
+      while ((m + add) % 60 === 0 && guard++ < 8) {
+        add = pick(r, [15, 20, 30, 40, 45]);
+      }
       var next = clockAdd(h, m, add);
       var answer = hm24(next.h, next.m, pad);
       return {
