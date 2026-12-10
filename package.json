@@ -1,0 +1,21 @@
+{
+  "name": "learningmath",
+  "version": "1.0.0",
+  "private": true,
+  "description": "«счёт.» — математика для начальной школы в семейном хабе",
+  "scripts": {
+    "dev": "http-server public -p 8123 -c-1",
+    "test": "node tests/engine-test.js && node tests/generators-smoke.js && node tests/e2e.js",
+    "shots": "node tests/screenshots.js",
+    "deploy": "npx wrangler pages deploy public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RailRGO/LearningMath.git"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "jsdom": "^31.0.1",
+    "http-server": "^14.1.1"
+  }
+}

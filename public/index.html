@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>счёт. — весёлая математика</title>
+  <meta name="description" content="Интерактивная математика для 1–4 класса: короткие раунды, подсказки, звёзды и прогресс в семейном хабе.">
+  <meta name="theme-color" content="#f2eeff">
+  <meta name="color-scheme" content="light">
+  <meta property="og:title" content="счёт. — весёлая математика">
+  <meta property="og:description" content="Короткие раунды по математике со светлячком Луми. 1–4 класс.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='86'%3E%F0%9F%A6%8A%3C/text%3E%3C/svg%3E">
+  <link rel="preload" href="assets/fonts/nunito-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="vendor/hub-tokens.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="bg" aria-hidden="true">
+    <div class="orb orb-a"></div>
+    <div class="orb orb-b"></div>
+    <div class="orb orb-c"></div>
+    <div class="orb orb-d"></div>
+  </div>
+
+  <div id="app" data-screen="loading"></div>
+
+  <div id="boot" class="boot" role="status" aria-live="polite">
+    <div class="boot-logo logo">счёт<span class="logo-dot">.</span></div>
+    <div class="boot-text">Луми зажигает фонарик…</div>
+    <div class="boot-actions">
+      <button id="boot-demo" class="link-btn" type="button">Посмотреть без хаба</button>
+    </div>
+  </div>
+
+  <div id="live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <script>
+    /* Адрес хаба: замените на свой воркер, если он отличается от дефолтного.
+       В демо-режиме (?demo=1) хаба нет специально — прогресс остаётся
+       только на этом устройстве. Адрес можно временно переопределить
+       параметром ?hub=https://… (удобно для превью Cloudflare Pages). */
+    (function () {
+      var params = new URLSearchParams(location.search);
+      var demo = params.get('demo') === '1';
+      var fromQuery = params.get('hub');
+      var configured = 'https://hubforapps.rail-77-2014.workers.dev';
+      if (!demo) window.HUB_URL = fromQuery || configured;
+    })();
+  </script>
+  <script src="vendor/hub-client.js" defer></script>
+  <script src="js/content.js" defer></script>
+  <script src="js/engine.js" defer></script>
+  <script src="js/bridge.js" defer></script>
+  <script src="js/audio.js" defer></script>
+  <script src="js/speech.js" defer></script>
+  <script src="js/visuals.js" defer></script>
+  <script src="js/ui.js" defer></script>
+  <script src="js/main.js" defer></script>
+</body>
+</html>

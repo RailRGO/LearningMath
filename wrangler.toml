@@ -1,0 +1,12 @@
+# Cloudflare Pages: статика из public/, без backend.
+# (Durable Object для прогресса живёт в хабе; здесь — только файлы игры.)
+name = "learningmath"
+# Pages читает статику из этой папки (wrangler pages deploy public).
+pages_build_output_dir = "public"
+compatibility_date = "2026-01-01"
+
+# Опционально: включите Functions, если нужно отдавать статику через
+# functions/[[path]].js (см. комментарий в файле).
+# [assets]
+# directory = "./public"
+# binding = "ASSETS"

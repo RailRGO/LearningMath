@@ -1,0 +1,1219 @@
+/*
+ * ui.js — экраны, взаимодействие и состояния игры.
+ *
+ * Принципы (см. docs/PSYCHOLOGY.md):
+ *  - одно действие на экране, крупные цели (≥64px), без таймеров;
+ *  - мгновенный отклик на каждое касание;
+ *  - ошибка = мягкая подсказка и вторая попытка, без списаний и «жизней»;
+ *  - похвала за усилие и стратегию, звёзды за попытку с первой попытки;
+ *  - Луми подсказывает, но не мешает.
+ */
+(function (global) {
+  'use strict';
+
+  var Schet = global.Schet;
+  var content = Schet.content;
+  var engine = Schet.engine;
+  var bridge = Schet.bridge;
+  var audio = Schet.audio;
+  var speech = Schet.speech;
+  var visuals = Schet.visuals;
+  var el = visuals.el;
+
+  var app = null;
+  var progress = engine.defaultProgress();
+  var profile = null;
+
+  var view = {
+    screen: 'home',
+    grade: null,
+    level: null,
+    tasks: [],
+    index: 0,
+    attempts: 0,
+    results: [],
+    task: null,
+    locked: false,
+    chosen: null,
+    typed: '',
+    comparePick: null,
+    pairs: { picked: null, done: [], wrong: [] },
+    summary: null,
+    t0: 0,
+    pendingBadges: [],
+    speaking: false
+  };
+
+  // ------------------------------------------------------------- утилиты ---
+  function rngNow() {
+    return engine.rng((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0);
+  }
+  function pick(list) {
+    return list[Math.floor(Math.random() * list.length)];
+  }
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+  function on(node, type, handler) {
+    if (node) node.addEventListener(type, handler);
+  }
+  function isTyping() {
+    return view.screen === 'play' && view.task && view.task.kind === 'input' && !view.locked;
+  }
+
+  // ------------------------------------------------------------- каркас ----
+  function mount(shell) {
+    app = shell;
+  }
+
+  function screen(name) {
+    view.screen = name;
+    if (app) app.dataset.screen = name;
+  }
+
+  function topbar(active) {
+    var bar = el('header', 'glass topbar');
+    var logo = el('div', 'logo-wrap');
+    logo.appendChild(el('span', 'logo', content.app.logo));
+    logo.appendChild(el('span', 'logo-dot', '.'));
+    logo.appendChild(el('span', 'logo-sub', 'математика'));
+    logo.title = content.app.tagline;
+    bar.appendChild(logo);
+
+    var nav = el('nav', 'nav');
+    var items = [
+      { id: 'home', label: 'Играть', emoji: '🎮' },
+      { id: 'progress', label: 'Прогресс', emoji: '📊' },
+      { id: 'badges', label: 'Награды', emoji: '🏅' }
+    ];
+    items.forEach(function (item) {
+      var btn = el('button', 'nav-btn' + (active === item.id ? ' active' : ''));
+      btn.type = 'button';
+      btn.dataset.nav = item.id;
+      btn.appendChild(el('span', 'nav-label', item.label));
+      btn.title = item.label;
+      on(btn, 'click', function () {
+        audio.play('tap');
+        if (view.screen === 'play' && view.index > 0 && !view.summary) {
+          askLeaveRound(item.id);
+          return;
+        }
+        go(item.id);
+      });
+      nav.appendChild(btn);
+    });
+    bar.appendChild(nav);
+
+    var right = el('div', 'topbar-right');
+    if (profile) {
+      var who = el('div', 'who');
+      var avatar = el('span', 'avatar', profile.emoji || '🙂');
+      avatar.style.setProperty('--size', '44px');
+      avatar.classList.add('color-' + (profile.color || 'violet'));
+      who.appendChild(avatar);
+      who.appendChild(el('span', 'topbar-name', profile.name || 'Игрок'));
+      right.appendChild(who);
+    }
+    var xp = el('span', 'badge accent xp-badge');
+    xp.appendChild(el('span', 'ico'));
+    xp.setAttribute('aria-label', 'Опыт');
+    xp.appendChild(el('span', 'badge-text', progress.xp + ' XP'));
+    right.appendChild(xp);
+    if (progress.streakDays > 0) {
+      var streak = el('span', 'badge streak-badge');
+      streak.appendChild(el('span', 'ico'));
+      streak.appendChild(el('span', 'badge-text', progress.streakDays + ' ' + content.plural(progress.streakDays, 'день', 'дня', 'дней')));
+      streak.title = 'Дней подряд';
+      right.appendChild(streak);
+    }
+    var soundBtn = el('button', 'icon-btn sound-btn' + (progress.settings.sound ? '' : ' off'));
+    soundBtn.type = 'button';
+    soundBtn.appendChild(el('span', 'ico-sound'));
+    soundBtn.setAttribute('aria-label', 'Звук');
+    soundBtn.title = 'Звук';
+    on(soundBtn, 'click', function () {
+      progress.settings.sound = !progress.settings.sound;
+      applyPrefs();
+      persist();
+      soundBtn.classList.toggle('off', !progress.settings.sound);
+      audio.play('tap');
+    });
+    right.appendChild(soundBtn);
+    bar.appendChild(right);
+
+    var demoNote = el('div', 'demo-note');
+    demoNote.hidden = bridge.state.mode !== 'local';
+    demoNote.textContent = 'Демо';
+    demoNote.title = 'Демо-режим: прогресс только на этом устройстве. Открой из хаба — и он сохранится в семье.';
+    if (!demoNote.hidden) bar.appendChild(demoNote);
+
+    return bar;
+  }
+
+  function shell(active) {
+    var root = el('div', 'app-shell');
+    if (bridge.state.mode === 'local') root.classList.add('is-demo');
+    root.appendChild(topbar(active));
+    var main = el('main', 'screen-body');
+    root.appendChild(main);
+    return { root: root, main: main };
+  }
+
+  function go(name) {
+    speech.stop();
+    if (name === 'progress') return showScreen(renderProgress());
+    if (name === 'badges') return showScreen(renderBadges());
+    if (name === 'help') return showScreen(renderHelp());
+    return showScreen(renderHome());
+  }
+
+  function persist() {
+    bridge.save(progress);
+  }
+
+  function applyPrefs() {
+    audio.setEnabled(progress.settings.sound !== false);
+    speech.setEnabled(progress.settings.sound !== false);
+  }
+
+  function mascot(text, mood) {
+    var box = el('div', 'mascot');
+    var body = el('div', 'mascot-body' + (mood ? ' ' + mood : ''));
+    body.appendChild(el('span', 'mascot-eyes'));
+    var bubble = el('div', 'mascot-bubble glass');
+    bubble.appendChild(el('p', 'mascot-text', text));
+    box.appendChild(body);
+    box.appendChild(bubble);
+    return box;
+  }
+
+  function say(text) {
+    var live = document.getElementById('live');
+    if (!live) return;
+    live.textContent = '';
+    setTimeout(function () { live.textContent = text; }, 30);
+  }
+
+  // ----------------------------------------------------------- стартовый ---
+  function renderGate() {
+    screen('gate');
+    var s = shell(null);
+    var main = s.main;
+    var card = el('section', 'glass gate-card');
+    var mascotBox = el('div', 'gate-mascot');
+    mascotBox.appendChild(el('span', 'gate-smile'));
+    card.appendChild(mascotBox);
+    card.appendChild(el('h1', 'gate-title', 'Привет! Я Луми.'));
+    card.appendChild(el('p', 'gate-text', 'Я живу внутри домашнего хаба. Открой меня оттуда — и твой прогресс сохранится в семье на всех устройствах.'));
+    var actions = el('div', 'gate-actions');
+    var open = el('button', 'btn primary big');
+    open.type = 'button';
+    open.textContent = '🔮 Открыть хаб';
+    on(open, 'click', function () { bridge.returnToHub(); });
+    actions.appendChild(open);
+    var demo = el('button', 'btn ghost');
+    demo.type = 'button';
+    demo.textContent = 'Поиграть здесь (демо)';
+    on(demo, 'click', function () {
+      audio.unlock();
+      audio.play('tap');
+      var url = new URL(global.location.href);
+      url.searchParams.set('demo', '1');
+      global.location.href = url.toString();
+    });
+    actions.appendChild(demo);
+    card.appendChild(actions);
+    card.appendChild(el('p', 'gate-note', 'В демо-режиме прогресс останется только на этом устройстве.'));
+    main.appendChild(card);
+    return s.root;
+  }
+
+  function renderHome() {
+    screen('home');
+    var s = shell('home');
+    var main = s.main;
+
+    var hero = el('section', 'glass hero');
+    var left = el('div', 'hero-left');
+    var hello = pick(content.mascot.hello);
+    left.appendChild(mascot(hello));
+    left.appendChild(el('h1', 'hero-title', 'Считай, играя!'));
+    left.appendChild(el('p', 'hero-sub', 'Короткие раунды по 5 заданий. Ошибки — это нормально: так и учатся.'));
+    var actions = el('div', 'hero-actions');
+    var play = el('button', 'btn primary big');
+    play.type = 'button';
+    play.appendChild(el('span', 'btn-emoji', '▶️'));
+    play.appendChild(el('span', null, 'Играть'));
+    on(play, 'click', function () {
+      audio.unlock();
+      audio.play('tap');
+      startRound();
+    });
+    actions.appendChild(play);
+    var again = el('button', 'btn ghost');
+    again.type = 'button';
+    again.appendChild(el('span', 'btn-emoji', '🎯'));
+    again.appendChild(el('span', null, 'Потренировать слабое место'));
+    on(again, 'click', function () {
+      audio.unlock();
+      startRound({ focus: engine.suggestedSkill(progress) });
+    });
+    actions.appendChild(again);
+    left.appendChild(actions);
+    hero.appendChild(left);
+
+    var right = el('div', 'hero-right');
+    var title = engine.titleFor(progress.xp);
+    var lvl = el('div', 'stat-card');
+    lvl.appendChild(el('div', 'stat-emoji', '🦊'));
+    lvl.appendChild(el('div', 'stat-value', 'Уровень ' + progress.level));
+    lvl.appendChild(el('div', 'stat-label', title.name));
+    right.appendChild(lvl);
+    var starCard = el('div', 'stat-card');
+    starCard.appendChild(el('div', 'stat-emoji', '⭐'));
+    starCard.appendChild(el('div', 'stat-value', progress.stars || 0));
+    starCard.appendChild(el('div', 'stat-label', 'звёзд собрано'));
+    right.appendChild(starCard);
+    var streakCard = el('div', 'stat-card');
+    streakCard.appendChild(el('div', 'stat-emoji', '🔥'));
+    streakCard.appendChild(el('div', 'stat-value', progress.streakDays || 0));
+    streakCard.appendChild(el('div', 'stat-label', 'дней подряд'));
+    right.appendChild(streakCard);
+    hero.appendChild(right);
+    main.appendChild(hero);
+
+    var gradeBox = el('section', 'glass grades');
+    var gh = el('div', 'section-head');
+    gh.appendChild(el('h2', 'section-title', 'Выбери класс'));
+    gh.appendChild(el('span', 'section-note', 'Уровень 1–10 подбирается сам'));
+    gradeBox.appendChild(gh);
+    var grid = el('div', 'grade-grid');
+    content.grades.forEach(function (g) {
+      var card = el('button', 'grade-card glass-soft' + (progress.grade === g.id ? ' active' : ''));
+      card.type = 'button';
+      card.dataset.grade = String(g.id);
+      card.appendChild(el('span', 'grade-num', g.id));
+      card.appendChild(el('span', 'grade-name', g.label));
+      card.appendChild(el('span', 'grade-note', g.note));
+      card.appendChild(el('span', 'grade-short', g.short));
+      on(card, 'click', function () {
+        progress.grade = g.id;
+        persist();
+        audio.play('tap');
+        startRound();
+      });
+      grid.appendChild(card);
+    });
+    gradeBox.appendChild(grid);
+
+    var levelRow = el('div', 'level-row');
+    levelRow.appendChild(el('span', 'level-label', 'Сложность:'));
+    for (var i = 1; i <= 10; i++) {
+      var dot = el('span', 'level-dot' + (i <= progress.level ? ' on' : ''));
+      dot.title = 'Уровень ' + i;
+      levelRow.appendChild(dot);
+    }
+    var lvlHint = el('span', 'level-hint');
+    lvlHint.appendChild(el('strong', null, 'Уровень ' + progress.level));
+    lvlHint.appendChild(el('span', null, ' из 10 — задания подстраиваются сами'));
+    levelRow.appendChild(lvlHint);
+    gradeBox.appendChild(levelRow);
+    main.appendChild(gradeBox);
+
+    var footer = el('footer', 'app-footer');
+    var help = el('button', 'link-btn', 'Как играть');
+    help.type = 'button';
+    on(help, 'click', function () { go('help'); });
+    footer.appendChild(help);
+    if (bridge.state.mode === 'local' && bridge.state.hubUrl) {
+      var open = el('button', 'link-btn', 'Открыть хаб');
+      open.type = 'button';
+      on(open, 'click', function () { bridge.returnToHub(); });
+      footer.appendChild(open);
+    }
+    footer.appendChild(el('span', 'footer-note', 'Прогресс хранится в семейном хабе. Демо-режим — только на этом устройстве.'));
+    main.appendChild(footer);
+
+    return s.root;
+  }
+
+  // --------------------------------------------------------------- раунд ---
+  /* Два «физических» слоя вместо innerHTML: старый экран убираем,
+     новый добавляем после — jsdom и части мобильных браузеров
+     не любят, когда append роняет только что вставленный узел. */
+  function showScreen(root) {
+    if (!app) return;
+    while (app.firstChild) app.removeChild(app.firstChild);
+    app.appendChild(root);
+  }
+
+  function startRound(opts) {
+    opts = opts || {};
+    var r = rngNow();
+    view.grade = progress.grade;
+    view.level = progress.level;
+    view.tasks = [];
+    if (opts.focus && content.skills[opts.focus]) {
+      for (var i = 0; i < content.scoring.tasksPerRound; i++) {
+        view.tasks.push(engine.buildTask(opts.focus, r, progress.level));
+      }
+    } else {
+      view.tasks = engine.makeRound(progress, r);
+    }
+    view.index = 0;
+    view.attempts = 0;
+    view.results = [];
+    view.summary = null;
+    view.pendingBadges = [];
+    view.finished = false;
+    view.t0 = Date.now();
+    view.locked = false;
+    showTask();
+  }
+
+  function showTask() {
+    speech.stop();
+    view.attempts = 0;
+    view.locked = false;
+    view.chosen = null;
+    view.typed = '';
+    view.comparePick = null;
+    view.pairs = { picked: null, done: [], wrong: [] };
+    view.task = view.tasks[view.index];
+    if (!view.task) return finish();
+    showScreen(renderPlay());
+    var prompt = view.task.story ? view.task.story : view.task.prompt;
+    say('Задание ' + (view.index + 1) + ' из ' + view.tasks.length + '. ' + prompt);
+  }
+
+  function renderPlay() {
+    screen('play');
+    var s = shell(null);
+    var main = s.main;
+    var task = view.task;
+
+    var roundBar = el('div', 'round-bar');
+    var segs = el('div', 'round-dots');
+    view.tasks.forEach(function (t, i) {
+      var seg = el('span', 'round-dot' + (i < view.index ? ' done' : '') + (i === view.index ? ' current' : ''));
+      if (view.results[i] && view.results[i].correct) seg.classList.add('ok');
+      if (view.results[i] && !view.results[i].correct) seg.classList.add('retry');
+      segs.appendChild(seg);
+    });
+    roundBar.appendChild(segs);
+    roundBar.appendChild(el('span', 'round-count', (view.index + 1) + ' / ' + view.tasks.length));
+    var skill = el('span', 'badge accent skill-badge');
+    skill.appendChild(el('span', null, task.emoji + ' ' + task.skillName));
+    roundBar.appendChild(skill);
+    var quit = el('button', 'icon-btn quiet', '✕');
+    quit.type = 'button';
+    quit.title = 'Выйти';
+    quit.setAttribute('aria-label', 'Выйти из раунда');
+    on(quit, 'click', function () { askLeaveRound('home'); });
+    roundBar.appendChild(quit);
+    main.appendChild(roundBar);
+
+    var card = el('section', 'glass task-card');
+    card.setAttribute('aria-live', 'off');
+    if (task.story) {
+      var storyRow = el('div', 'story-row');
+      storyRow.appendChild(el('div', 'story-text', task.story));
+      if (speech.supported()) {
+        var listen = el('button', 'icon-btn listen', '🔊');
+        listen.type = 'button';
+        listen.title = 'Послушать';
+        listen.setAttribute('aria-label', 'Послушать задание');
+        on(listen, 'click', function () { speech.speak(task.speak); });
+        storyRow.appendChild(listen);
+      }
+      card.appendChild(storyRow);
+    }
+    var visual = visuals.render(task.visual);
+    if (visual) card.appendChild(visual);
+
+    if (task.kind === 'compare') {
+      var cmp = el('div', 'compare-row');
+      cmp.appendChild(el('div', 'compare-box', task.leftText));
+      var mid = el('div', 'compare-mid', '?');
+      cmp.appendChild(mid);
+      cmp.appendChild(el('div', 'compare-box', task.rightText));
+      card.appendChild(cmp);
+      var cmpTitle = el('p', 'task-title wrap', task.prompt);
+      card.appendChild(cmpTitle);
+    } else if (task.kind === 'pairs') {
+      var cmpTitle = el('p', 'task-title wrap', task.prompt);
+      card.appendChild(cmpTitle);
+    } else {
+      var promptEl = el('div', 'prompt-row');
+      var isEquation = /[=+−×÷]/.test(task.prompt);
+      promptEl.appendChild(el('div', 'task-title' + (isEquation ? '' : ' wrap'), task.prompt));
+      if (!task.story && speech.supported()) {
+        var pb = el('button', 'icon-btn listen', '🔊');
+        pb.type = 'button';
+        pb.title = 'Послушать';
+        pb.setAttribute('aria-label', 'Послушать задание');
+        on(pb, 'click', function () { speech.speak(task.speak); });
+        promptEl.appendChild(pb);
+      }
+      card.appendChild(promptEl);
+    }
+
+    var area = el('div', 'answer-area');
+    if (task.kind === 'choice') {
+      area.appendChild(choiceBoard());
+    } else if (task.kind === 'compare') {
+      area.appendChild(signBoard());
+    } else if (task.kind === 'input') {
+      area.appendChild(inputBoard());
+    } else if (task.kind === 'pairs') {
+      area.appendChild(pairsBoard());
+    }
+    card.appendChild(area);
+
+    var feedback = el('div', 'feedback');
+    feedback.id = 'feedback';
+    card.appendChild(feedback);
+
+    var chip = taskHintChip();
+    card.appendChild(chip);
+    main.appendChild(card);
+
+    var actions = el('div', 'play-actions');
+    var check = el('button', 'btn primary big check-btn');
+    check.type = 'button';
+    check.id = 'check-btn';
+    check.textContent = 'Проверить';
+    check.disabled = task.kind === 'input' ? !view.typed : true;
+    on(check, 'click', checkInput);
+    if (task.kind === 'input') actions.appendChild(check);
+    var next = el('button', 'btn primary big next-btn');
+    next.type = 'button';
+    next.id = 'next-btn';
+    next.textContent = view.index === view.tasks.length - 1 ? 'Завершить' : 'Дальше';
+    next.hidden = true;
+    next.classList.add('is-hidden');
+    on(next, 'click', function () {
+      if (view.index >= view.tasks.length - 1) finish();
+      else {
+        view.index += 1;
+        showTask();
+      }
+    });
+    actions.appendChild(next);
+    main.appendChild(actions);
+
+    return s.root;
+  }
+
+  function choiceBoard() {
+    var board = el('div', 'choice-grid' + (view.task.choices.length > 4 ? ' compact' : ''));
+    view.task.choices.forEach(function (choice) {
+      var btn = el('button', 'choice-btn');
+      btn.type = 'button';
+      btn.dataset.choice = choice;
+      btn.appendChild(el('span', 'choice-value', choice));
+      on(btn, 'click', function () { chooseAnswer(choice, btn); });
+      board.appendChild(btn);
+    });
+    return board;
+  }
+
+  function signBoard() {
+    var board = el('div', 'sign-grid');
+    ['<', '=', '>'].forEach(function (sign) {
+      var btn = el('button', 'sign-btn');
+      btn.type = 'button';
+      btn.dataset.sign = sign;
+      btn.appendChild(el('span', 'sign-value', sign));
+      btn.title = sign === '<' ? 'меньше' : sign === '>' ? 'больше' : 'равно';
+      on(btn, 'click', function () { chooseAnswer(sign, btn); });
+      board.appendChild(btn);
+    });
+    return board;
+  }
+
+  function inputBoard() {
+    var board = el('div', 'input-board');
+    var display = el('div', 'input-display');
+    display.id = 'input-display';
+    display.setAttribute('aria-live', 'polite');
+    display.textContent = view.typed || '—';
+    board.appendChild(display);
+    var pad = el('div', 'keypad');
+    var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '✓'];
+    keys.forEach(function (key) {
+      var btn = el('button', 'key-btn' + (key === '✓' ? ' ok' : '') + (key === '⌫' ? ' del' : ''));
+      btn.type = 'button';
+      btn.dataset.key = key;
+      btn.textContent = key;
+      btn.setAttribute('aria-label', key === '⌫' ? 'Стереть' : key === '✓' ? 'Проверить' : key);
+      on(btn, 'click', function () { pressKey(key); });
+      pad.appendChild(btn);
+    });
+    board.appendChild(pad);
+    return board;
+  }
+
+  function pairsBoard() {
+    var board = el('div', 'pairs-grid');
+    var cards = [];
+    view.task.pairs.forEach(function (pair) {
+      cards.push({ side: 'a', text: pair.a, value: pair.value, key: pair.value });
+      cards.push({ side: 'b', text: pair.b, value: pair.value, key: pair.value });
+    });
+    cards = engine.shuffle(rngNow(), cards);
+    cards.forEach(function (card) {
+      var btn = el('button', 'pair-card side-' + card.side);
+      btn.type = 'button';
+      btn.dataset.key = String(card.key);
+      btn.dataset.side = card.side;
+      btn.appendChild(el('span', 'pair-text', card.text));
+      if (view.pairs.done.indexOf(card.key) !== -1) btn.classList.add('matched');
+      on(btn, 'click', function () { pickPair(card, btn); });
+      board.appendChild(btn);
+    });
+    return board;
+  }
+
+  function pressKey(key) {
+    if (!view.task || view.locked) return;
+    if (key === '⌫') {
+      view.typed = view.typed.slice(0, -1);
+      audio.play('tap');
+    } else if (key === '✓') {
+      checkInput();
+      return;
+    } else {
+      var max = (view.task.input && view.task.input.length) || 3;
+      if (view.typed.length >= max) return;
+      view.typed += key;
+      audio.play('tap');
+    }
+    var display = document.getElementById('input-display');
+    if (display) display.textContent = view.typed || '—';
+    var check = document.getElementById('check-btn');
+    if (check) check.disabled = !view.typed || view.locked;
+    say(view.typed ? 'Введено ' + view.typed.split('').join(' ') : 'Пусто');
+  }
+
+  function markChoice(btn, state) {
+    btn.classList.remove('chosen');
+    if (state) btn.classList.add(state);
+  }
+
+  function chooseAnswer(value, btn) {
+    if (view.locked) return;
+    audio.unlock();
+    audio.play('tap');
+    view.chosen = value;
+    var board = btn.parentElement;
+    Array.prototype.forEach.call(board.children, function (b) {
+      b.classList.remove('chosen', 'wrong', 'right');
+    });
+    btn.classList.add('chosen');
+    var check = document.getElementById('check-btn');
+    if (check) check.disabled = false;
+    setTimeout(function () { submitChoice(value, btn); }, 160);
+  }
+
+  function submitChoice(value, btn) {
+    if (view.locked) return;
+    if (engine.check(view.task, value)) {
+      lockAndAdvance(value, btn);
+    } else {
+      retry(value, btn);
+    }
+  }
+
+  function submitInput() {
+    if (view.locked) return;
+    var value = view.typed;
+    if (!value) return;
+    audio.play('tap');
+    if (engine.check(view.task, value)) {
+      lockAndAdvance(value, null);
+    } else {
+      retry(value, null);
+    }
+  }
+
+  /* Ввод: «Проверить» показывает вердикт и вторую попытку, а после неё —
+     полное объяснение. Кнопка не превращается в «обойти задание». */
+  function checkInput() {
+    if (view.locked) return;
+    var value = view.typed;
+    if (!value) return;
+    audio.play('tap');
+    if (engine.check(view.task, value)) {
+      lockAndAdvance(value, null);
+      return;
+    }
+    var display = document.getElementById('input-display');
+    var check = document.getElementById('check-btn');
+    if (view.attempts === 0) {
+      view.attempts = 1;
+      audio.play('retry');
+      if (display) display.classList.add('wrong-soft');
+      showFeedback('nudge', 'Не совсем. Попробуй ещё раз — можно стереть и ввести заново.');
+      say('Не совсем. Попробуй ещё раз.');
+      var hintBtn = document.getElementById('hint-btn');
+      if (hintBtn) hintBtn.querySelector('span').textContent = '👀 Показать ответ';
+      if (display) display.textContent = '—';
+      view.typed = '';
+      if (check) check.disabled = true;
+      return;
+    }
+    revealAnswer(value, null);
+  }
+
+  function retry(value, btn) {
+    view.attempts += 1;
+    if (btn) {
+      btn.classList.remove('chosen');
+      btn.classList.add('wrong');
+    }
+    if (view.attempts < 2) {
+      audio.play('retry');
+      showFeedback('nudge', 'Почти! Попробуй ещё раз. 💡 ' + view.task.hint);
+      say('Почти! Попробуй ещё раз.');
+      var hintBtn = document.getElementById('hint-btn');
+      if (hintBtn) hintBtn.querySelector('span').textContent = '👀 Показать ответ';
+      if (view.task.kind === 'input') {
+        view.typed = '';
+        var display = document.getElementById('input-display');
+        if (display) { display.textContent = '—'; display.classList.remove('right'); }
+        var check = document.getElementById('check-btn');
+        if (check) check.disabled = true;
+      }
+      return;
+    }
+    // третья неудача — часть вариантов просто убираем, чтобы ответ
+    // не оставался под россыпью неправильных кнопок
+    if (view.task.kind === 'choice' || view.task.kind === 'compare') {
+      Array.prototype.forEach.call(
+        document.querySelectorAll(view.task.kind === 'choice' ? '.choice-btn.wrong' : '.sign-btn.wrong'),
+        function (b) { b.classList.remove('wrong'); }
+      );
+    }
+    revealAnswer(value, btn);
+  }
+
+  function revealAnswer(value, btn) {
+    view.locked = true;
+    audio.play('retry');
+    showFeedback('explain', 'Верный ответ: ' + view.task.answer + '. ' + view.task.explain);
+    say('Верный ответ: ' + view.task.answer + '. ' + view.task.explain);
+    highlightAnswer();
+    record({ correct: false, firstTry: false, revealed: true, seconds: secondsOnTask() });
+    var next = setNext(view.index === view.tasks.length - 1 ? 'Завершить' : 'Дальше');
+    if (next) next.focus();
+    fixAnswerArea();
+  }
+
+  /* После раскрытия ответа клавиатура/варианты больше не нужны:
+     вместо них — понятное объяснение и кнопка «Дальше». */
+  function fixAnswerArea() {
+    var area = app && app.querySelector('.answer-area');
+    if (!area) return;
+    area.classList.add('answered');
+    var buttons = area.querySelectorAll('button');
+    Array.prototype.forEach.call(buttons, function (b) { b.disabled = true; });
+  }
+
+  function highlightAnswer() {
+    var task = view.task;
+    if (task.kind === 'choice') {
+      Array.prototype.forEach.call(document.querySelectorAll('.choice-btn'), function (b) {
+        if (String(b.dataset.choice) === String(task.answer)) {
+          b.classList.remove('wrong');
+          b.classList.add('right');
+        }
+      });
+    }
+    if (task.kind === 'compare') {
+      Array.prototype.forEach.call(document.querySelectorAll('.sign-btn'), function (b) {
+        if (b.dataset.sign === task.answer) b.classList.add('right');
+      });
+    }
+    if (task.kind === 'input') {
+      var display = document.getElementById('input-display');
+      if (display) {
+        display.textContent = task.answer;
+        display.classList.add('right');
+      }
+    }
+  }
+
+  function lockAndAdvance(value, btn) {
+    view.locked = true;
+    audio.play('correct');
+    if (btn) {
+      btn.classList.remove('chosen');
+      btn.classList.add('right');
+    }
+    var firstTry = view.attempts === 0;
+    var isLast = view.index === view.tasks.length - 1;
+    var feedback = document.getElementById('feedback');
+    if (feedback) {
+      feedback.className = 'feedback success';
+      feedback.textContent = firstTry ? '🎉 ' + pick(content.praise.correct) : '💪 ' + pick(content.praise.helped);
+    }
+    say(firstTry ? pick(content.praise.correct) : 'Теперь верно!');
+    record({ correct: true, firstTry: firstTry, revealed: false, seconds: secondsOnTask() });
+    var next = setNext(isLast ? 'Завершить' : 'Дальше');
+    if (next) next.focus();
+  }
+
+  function showFeedback(kind, text) {
+    var host = app && app.querySelector('.task-card');
+    if (!host) return;
+    var old = document.getElementById('feedback');
+    var box = document.createElement('div');
+    box.className = 'feedback ' + kind;
+    box.id = 'feedback';
+    box.textContent = text;
+    box.setAttribute('role', 'status');
+    if (old && old.parentNode) old.parentNode.replaceChild(box, old);
+    else host.appendChild(box);
+  }
+
+
+  /* Подсказка — прямой ответ на частое поведение ребёнка «ёкнуло — попробую»:
+     маленькая кнопка-чип внизу карточки, после ошибок она раскрывает ответ. */
+  function taskHintChip() {
+    var row = el('div', 'task-tools');
+    var btn = el('button', 'btn ghost small hint-chip');
+    btn.type = 'button';
+    btn.id = 'hint-btn';
+    var label = el('span', null, '💡 Подсказка');
+    btn.appendChild(label);
+    on(btn, 'click', function () {
+      audio.play('tap');
+      if (view.attempts >= 2) {
+        revealAnswer(view.typed, null);
+        return;
+      }
+      showFeedback('hint', '💡 ' + view.task.hint);
+      say(view.task.hint);
+    });
+    row.appendChild(btn);
+    return row;
+  }
+
+  /* Универсальная кнопка перехода: любое задание, в том числе с раскрытым
+     ответом, не запирает ребёнка на экране. */
+  function setNext(text) {
+    var next = document.getElementById('next-btn');
+    if (!next) return null;
+    next.hidden = false;
+    if (text) next.textContent = text;
+    return next;
+  }
+
+  function secondsOnTask() {
+    var now = Date.now();
+    var seconds = Math.round((now - view.t0) / 1000);
+    view.t0 = now;
+    return Math.max(1, Math.min(seconds, 180));
+  }
+
+  function record(result) {
+    result.xp = engine.applyTask(progress, view.task, result);
+    result.skillId = view.task.skillId;
+    view.results.push(result);
+    persist();
+  }
+
+  function pickPair(card, btn) {
+    if (view.locked) return;
+    var pairs = view.pairs;
+    if (pairs.done.indexOf(card.key) !== -1) return;
+    audio.play('tap');
+    if (pairs.picked && pairs.picked.btn === btn) {
+      btn.classList.remove('picked');
+      pairs.picked = null;
+      return;
+    }
+    if (!pairs.picked) {
+      pairs.picked = { btn: btn, card: card };
+      btn.classList.add('picked');
+      return;
+    }
+    var first = pairs.picked;
+    if (first.card.key === card.key && first.card.side !== card.side) {
+      audio.play('correct');
+      first.btn.classList.remove('picked');
+      first.btn.classList.add('matched');
+      btn.classList.add('matched');
+      pairs.done.push(card.key);
+      pairs.picked = null;
+      if (pairs.done.length === view.task.pairs.length) {
+        view.locked = true;
+        var feedback = document.getElementById('feedback');
+        if (feedback) {
+          feedback.className = 'feedback success';
+          feedback.textContent = '🎉 Все пары найдены!';
+        }
+        record({ correct: true, firstTry: !pairs.wrong.length, revealed: false, seconds: secondsOnTask() });
+        var next = setNext(view.index === view.tasks.length - 1 ? 'Завершить' : 'Дальше');
+        if (next) next.focus();
+      }
+    } else {
+      audio.play('retry');
+      pairs.wrong.push(card.key);
+      first.btn.classList.remove('picked');
+      first.btn.classList.add('wrong');
+      btn.classList.add('wrong');
+      var self = this;
+      setTimeout(function () {
+        if (first.btn) first.btn.classList.remove('wrong');
+        btn.classList.remove('wrong');
+      }, 500);
+      pairs.picked = null;
+      var box = document.getElementById('feedback');
+      if (box) {
+        box.className = 'feedback nudge';
+        box.textContent = 'Ещё не пара. Посмотри на пример и его ответ.';
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ финиш -----
+  function finish() {
+    if (view.finished) return;
+    view.finished = true;
+    speech.stop();
+    var r = rngNow();
+    var results = view.results.slice();
+    var summary = engine.finishRound(progress, results, { rng: r });
+    view.summary = summary;
+    persist();
+    audio.play('finish');
+    showScreen(renderResult(summary));
+    if (summary.newly && summary.newly.length) {
+      setTimeout(function () {
+        summary.newly.forEach(function (id, i) {
+          setTimeout(function () {
+            toastBadge(id);
+            audio.play('badge');
+          }, i * 500);
+        });
+      }, 800);
+    }
+  }
+
+  function renderResult(summary) {
+    screen('result');
+    var s = shell(null);
+    var main = s.main;
+    var card = el('section', 'glass result-card');
+    var title = summary.stars === 3 ? 'Великолепно!'
+      : summary.stars === 2 ? 'Хорошая работа!'
+      : summary.correct === 0 ? 'Продолжаем тренироваться!'
+      : 'Ты справился!';
+    card.appendChild(el('h2', 'result-title', title));
+
+    var stars = el('div', 'stars-row');
+    for (var i = 0; i < 3; i++) {
+      var star = el('span', 'star' + (i < summary.stars ? ' on' : ''), '⭐');
+      star.style.animationDelay = i * 180 + 'ms';
+      stars.appendChild(star);
+    }
+    stars.setAttribute('aria-label', 'Звёзды: ' + summary.stars + ' из 3');
+    card.appendChild(stars);
+
+    card.appendChild(mascot(summary.praise, summary.stars >= 2 ? 'happy' : 'calm'));
+
+    var stats = el('div', 'result-stats');
+    var items = [
+      { emoji: '✅', value: summary.correct + ' / ' + summary.tasks, label: 'верно' },
+      { emoji: '⚡', value: '+' + summary.xpTotal, label: 'опыт' },
+      { emoji: '🔥', value: summary.streakDays, label: content.plural(summary.streakDays, 'день подряд', 'дня подряд', 'дней подряд') }
+    ];
+    items.forEach(function (item) {
+      var box = el('div', 'result-stat');
+      box.appendChild(el('div', 'result-emoji', item.emoji));
+      box.appendChild(el('div', 'result-value', item.value));
+      box.appendChild(el('div', 'result-label', item.label));
+      stats.appendChild(box);
+    });
+    card.appendChild(stats);
+
+    if (summary.helped > 0) {
+      card.appendChild(el('p', 'result-note', 'Ты исправил(а) ' + summary.helped + ' ' +
+        content.plural(summary.helped, 'ответ', 'ответа', 'ответов') + ' после подсказки — это и есть упорство.'));
+    }
+    if (summary.levelUp) {
+      card.appendChild(el('p', 'result-note up', '🎈 Сложность выросла: теперь уровень ' + summary.level + '.'));
+    }
+    if (summary.levelDown) {
+      card.appendChild(el('p', 'result-note', 'Пока вернёмся на уровень ' + summary.level + ' — так спокойнее.'));
+    }
+    if (summary.correct === 0) {
+      card.appendChild(el('p', 'result-note', 'Сегодня было трудно — это тоже часть учёбы. В следующий раз будет легче.'));
+    }
+
+    var actions = el('div', 'result-actions');
+    var next = el('button', 'btn primary big');
+    next.type = 'button';
+    next.appendChild(el('span', null, '🎮 Играть ещё'));
+    on(next, 'click', function () {
+      audio.play('tap');
+      startRound();
+    });
+    actions.appendChild(next);
+    var home = el('button', 'btn ghost');
+    home.type = 'button';
+    home.textContent = 'На главную';
+    on(home, 'click', function () { audio.play('tap'); showScreen(renderHome()); });
+    actions.appendChild(home);
+    var prog = el('button', 'btn ghost');
+    prog.type = 'button';
+    prog.textContent = '📊 Мой прогресс';
+    on(prog, 'click', function () { audio.play('tap'); go('progress'); });
+    actions.appendChild(prog);
+    card.appendChild(actions);
+    main.appendChild(card);
+    say(summary.praise + ' Звёзд: ' + summary.stars + '. Опыт плюс ' + summary.xpTotal + '.');
+    return s.root;
+  }
+
+  // -------------------------------------------------------- прогресс -----
+  function renderProgress() {
+    screen('progress');
+    var s = shell('progress');
+    var main = s.main;
+    var title = engine.titleFor(progress.xp);
+    var nextT = engine.nextTitle(progress.xp);
+
+    var head = el('section', 'glass panel');
+    head.appendChild(el('h1', 'panel-title', 'Мой прогресс'));
+    var grid = el('div', 'progress-stats');
+    [
+      { v: progress.level, l: 'уровень', e: '🎚️' },
+      { v: progress.xp, l: 'опыта', e: '⚡' },
+      { v: progress.stars || 0, l: 'звёзд', e: '⭐' },
+      { v: progress.streakDays || 0, l: 'дней подряд', e: '🔥' }
+    ].forEach(function (x) {
+      var b = el('div', 'pstat');
+      b.appendChild(el('div', 'pstat-emoji', x.e));
+      b.appendChild(el('div', 'pstat-value', x.v));
+      b.appendChild(el('div', 'pstat-label', x.l));
+      grid.appendChild(b);
+    });
+    head.appendChild(grid);
+    head.appendChild(el('p', 'panel-hint', 'Звание: ' + title.name +
+      (nextT ? ' · до «' + nextT.name + '» ещё ' + (nextT.at - progress.xp) + ' XP' : ' · максимум!')));
+
+    var week = el('div', 'week-row');
+    var recent = progress.recent.slice(-12);
+    for (var i = 0; i < 12; i++) {
+      var mark = el('span', 'week-dot' + (recent[i] === 1 ? ' ok' : recent[i] === 0 ? ' no' : ''));
+      week.appendChild(mark);
+    }
+    head.appendChild(week);
+    head.appendChild(el('p', 'panel-small', 'Последние ' + (recent.length || 0) + ' ответов: зелёный — сам(а), серый — с подсказкой.'));
+    main.appendChild(head);
+
+    var box = el('section', 'glass panel');
+    box.appendChild(el('h2', 'panel-title', 'Навыки'));
+    var list = el('div', 'skill-list');
+    var pool = engine.skillPool(progress).map(function (p) { return p.id; });
+    pool.forEach(function (id) {
+      var skill = content.skills[id];
+      var acc = engine.accuracy(progress, id);
+      var row = el('div', 'skill-row');
+      row.appendChild(el('span', 'skill-emoji', skill.emoji));
+      var info = el('div', 'skill-info');
+      info.appendChild(el('div', 'skill-name', skill.name));
+      var bar = el('div', 'skill-bar');
+      var fill = el('div', 'skill-fill');
+      fill.style.width = (acc == null ? 0 : acc) + '%';
+      if (acc == null) fill.classList.add('empty');
+      bar.appendChild(fill);
+      info.appendChild(bar);
+      row.appendChild(info);
+      row.appendChild(el('span', 'skill-acc', acc == null ? '—' : acc + '%'));
+      list.appendChild(row);
+    });
+    box.appendChild(list);
+    main.appendChild(box);
+
+    var tip = el('section', 'glass panel soft');
+    var suggested = engine.suggestedSkill(progress);
+    tip.appendChild(el('p', 'panel-hint', 'Совет Луми: потренируй «' + (suggested ? content.skills[suggested].name : 'счёт') + '» — там будет самый быстрый рост.'));
+    var train = el('button', 'btn primary');
+    train.type = 'button';
+    train.textContent = '🎯 Тренировать';
+    on(train, 'click', function () { startRound({ focus: suggested }); });
+    tip.appendChild(train);
+    main.appendChild(tip);
+
+    return s.root;
+  }
+
+  function renderBadges() {
+    screen('badges');
+    var s = shell('badges');
+    var main = s.main;
+    var head = el('section', 'glass panel');
+    head.appendChild(el('h1', 'panel-title', 'Награды'));
+    var unlocked = Object.keys(progress.achievements).length;
+    head.appendChild(el('p', 'panel-hint', 'Открыто ' + unlocked + ' из ' + content.achievements.length + '. Награды дают за старание и постоянство, а не за скорость.'));
+    main.appendChild(head);
+    var grid = el('div', 'badge-grid');
+    content.achievements.forEach(function (a) {
+      var unlockedAt = progress.achievements[a.id];
+      var card = el('div', 'badge-card glass-soft' + (unlockedAt ? ' unlocked' : ''));
+      card.appendChild(el('div', 'badge-emoji', a.emoji));
+      card.appendChild(el('div', 'badge-title', a.title));
+      card.appendChild(el('div', 'badge-hint', a.hint));
+      if (unlockedAt) {
+        var date = new Date(unlockedAt);
+        card.appendChild(el('div', 'badge-date', isNaN(date) ? 'получено' : 'получено ' + date.getDate() + '.' + (date.getMonth() + 1)));
+      }
+      grid.appendChild(card);
+    });
+    main.appendChild(grid);
+    return s.root;
+  }
+
+  function renderHelp() {
+    screen('help');
+    var s = shell(null);
+    var main = s.main;
+    var card = el('section', 'glass panel');
+    card.appendChild(el('h1', 'panel-title', 'Как играть'));
+    var steps = [
+      ['▶️', 'Выбери класс и нажми «Играть». В раунде пять заданий.'],
+      ['💡', 'Не спеши. Можно взять подсказку или послушать задание.'],
+      ['🔁', 'Ошибся — не страшно. Будет ещё попытка и объяснение.'],
+      ['⭐', 'Звёзды дают за верные ответы с первой попытки.'],
+      ['🔥', 'Занимайся понемногу каждый день — серия растёт.'],
+      ['🧭', 'Сложность меняется сама: получается — растёт, трудно — отдыхает.']
+    ];
+    var list = el('ul', 'help-list');
+    steps.forEach(function (step) {
+      var li = el('li', 'help-item');
+      li.appendChild(el('span', 'help-emoji', step[0]));
+      li.appendChild(el('span', null, step[1]));
+      list.appendChild(li);
+    });
+    card.appendChild(list);
+    var back = el('button', 'btn primary');
+    back.type = 'button';
+    back.textContent = 'Понятно!';
+    on(back, 'click', function () { renderHome(); });
+    card.appendChild(back);
+    main.appendChild(card);
+    return s.root;
+  }
+
+  // ------------------------------------------------------------ диалоги ---
+  function askLeaveRound(target) {
+    var layer = el('div', 'overlay');
+    var dialog = el('div', 'glass dialog');
+    dialog.appendChild(el('h3', 'dialog-title', 'Выйти из раунда?'));
+    dialog.appendChild(el('p', 'dialog-text', 'Ответы уже сохраняются. Звёзды начисляются в конце раунда.'));
+    var row = el('div', 'dialog-actions');
+    var stay = el('button', 'btn primary');
+    stay.type = 'button';
+    stay.textContent = 'Продолжить';
+    on(stay, 'click', function () { close(); });
+    var leave = el('button', 'btn ghost');
+    leave.type = 'button';
+    leave.textContent = 'Выйти';
+    on(leave, 'click', function () { close(); go(target); });
+    row.appendChild(stay);
+    row.appendChild(leave);
+    dialog.appendChild(row);
+    layer.appendChild(dialog);
+    app.parentNode.appendChild(layer);
+    function close() {
+      if (layer.parentNode) layer.parentNode.removeChild(layer);
+    }
+    on(layer, 'click', function (e) { if (e.target === layer) close(); });
+    stay.focus();
+  }
+
+  function toastBadge(id) {
+    var a = content.achievements.filter(function (x) { return x.id === id; })[0];
+    if (!a) return;
+    var toast = el('div', 'toast-badge glass');
+    toast.appendChild(el('span', 'toast-emoji', a.emoji));
+    var text = el('div', 'toast-text');
+    text.appendChild(el('strong', null, 'Новая награда: ' + a.title));
+    text.appendChild(el('span', null, a.hint));
+    toast.appendChild(text);
+    document.body.appendChild(toast);
+    setTimeout(function () { toast.classList.add('show'); }, 30);
+    setTimeout(function () {
+      toast.classList.remove('show');
+      setTimeout(function () {
+        if (toast.parentNode) toast.parentNode.removeChild(toast);
+      }, 400);
+    }, 3600);
+  }
+
+  // ------------------------------------------------------------- старт ----
+  function start(payload) {
+    progress = engine.sanitize(payload || engine.defaultProgress());
+    var params = new URLSearchParams(global.location.search);
+    var demo = params.get('demo') === '1';
+    if (demo) bridge.state.mode = 'local';
+    applyPrefs();
+    if (!demo && !bridge.state.authed) {
+      app.appendChild(renderGate());
+    } else {
+      app.appendChild(renderHome());
+    }
+    if (bridge.state.syncNote) {
+      var note = document.createElement('div');
+      note.className = 'sync-note glass';
+      note.textContent = bridge.state.syncNote;
+      document.body.appendChild(note);
+      setTimeout(function () { note.classList.add('show'); }, 300);
+      setTimeout(function () { note.classList.remove('show'); }, 6000);
+    }
+  }
+
+  function setProfile(me) {
+    profile = me || null;
+    if (profile && app && app.firstChild && view.screen === 'home') {
+      var current = app.firstChild;
+      app.removeChild(current);
+      app.appendChild(renderHome());
+    }
+  }
+
+  function restart() {
+    while (app.firstChild) app.removeChild(app.firstChild);
+    start(progress);
+  }
+
+  global.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && view.screen === 'play') {
+      askLeaveRound('home');
+      return;
+    }
+    if (view.screen !== 'play' || !view.task) return;
+    if (view.locked && e.key === 'Enter') {
+      var next = document.getElementById('next-btn');
+      if (next && !next.hidden) { e.preventDefault(); next.click(); }
+      return;
+    }
+    if (view.task.kind === 'input' && !view.locked) {
+      if (/^[0-9]$/.test(e.key)) { pressKey(e.key); e.preventDefault(); }
+      else if (e.key === 'Backspace') { pressKey('⌫'); e.preventDefault(); }
+      else if (e.key === 'Enter') { checkInput(); e.preventDefault(); }
+    }
+  });
+
+  Schet.ui = {
+    mount: mount,
+    start: start,
+    setProfile: setProfile,
+    getProgress: function () { return progress; },
+    go: go
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
