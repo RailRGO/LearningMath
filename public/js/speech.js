@@ -14,13 +14,13 @@
 
   function pickVoice() {
     if (!synth) return null;
-    if (cachedVoice) return cachedVoice;
     var voices = [];
     try { voices = synth.getVoices() || []; } catch (e) { voices = []; }
     if (!voices.length) return null;
+    // Пересчитываем при каждом вызове: список догружается и может измениться,
+    // а кеширование «первого попавшегося» как раз и давало тишину.
     var ru = voices.filter(function (v) { return /^ru/i.test(v.lang || ''); });
-    cachedVoice = ru[0] || voices[0];
-    return cachedVoice;
+    return ru.filter(function (v) { return v.localService; })[0] || ru[0] || voices[0] || null;
   }
 
   function supported() {
@@ -35,34 +35,70 @@
     return voices.length > 0;
   }
 
+  /**
+   * Голоса в Chrome приходят через voiceschanged, а не сразу. Ждём их
+   * до 1.5 с, иначе первый же клик ложно сообщает «голоса нет».
+   */
+  function whenReady(cb, timeoutMs) {
+    if (!supported()) { cb(false); return; }
+    if (ready()) { cb(true); return; }
+    var done = false;
+    var finish = function (ok) {
+      if (done) return;
+      done = true;
+      cb(ok);
+    };
+    onVoices(function () { finish(ready()); });
+    setTimeout(function () { finish(ready()); }, timeoutMs || 1500);
+  }
+
   var warmed = false;
   function warm() {
+    // Только подгружаем список голосов — синтезировать пустую фразу нельзя:
+    // некоторые движки её не завершают и глушат следующие фразы.
     if (warmed || !supported()) return;
     warmed = true;
     try { synth.getVoices(); } catch (e) { /* ignore */ }
-    // пустая фраза «прогревает» очередь синтеза, чтобы первая реальная не потерялась
-    try {
-      var u = new global.SpeechSynthesisUtterance(' ');
-      u.volume = 0;
-      u.lang = 'ru-RU';
-      synth.speak(u);
-    } catch (e) { /* ignore */ }
   }
 
-  function speak(text) {
-    if (!enabled || !supported() || !text) return;
+  var lastError = null;
+
+  function speak(text, done) {
+    lastError = null;
+    if (!enabled || !supported() || !text) { if (done) done('unsupported'); return; }
     warm();
     stop();
+    var clean = String(text)
+      .replace(/[×x✕]/g, ' умножить на ')
+      .replace(/÷/g, ' делить на ')
+      .replace(/([−+-])/g, ' $1 ')
+      .replace(/=\s*\?/g, ' равно сколько ')
+      .replace(/\s+/g, ' ')
+      .trim();
     try {
-      var u = new global.SpeechSynthesisUtterance(String(text));
+      var u = new global.SpeechSynthesisUtterance(clean);
       u.lang = 'ru-RU';
       u.rate = 0.92;
       u.pitch = 1.06;
       var v = pickVoice();
-      if (v && /^ru/i.test(v.lang || '')) u.voice = v;
+      if (v) u.voice = v;
+      var fired = false;
+      u.onend = function () { if (!fired) { fired = true; if (done) done(null); } };
+      u.onerror = function (ev) {
+        if (fired) return;
+        fired = true;
+        lastError = (ev && ev.error) || 'error';
+        if (done) done(lastError);
+      };
       synth.speak(u);
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      lastError = 'exception';
+      if (done) done(lastError);
+    }
   }
+
+  /** Последняя ошибка синтеза: 'not-allowed', 'interrupted', null… */
+  function error() { return lastError; }
 
   function stop() {
     if (!synth) return;
@@ -72,6 +108,7 @@
   function setEnabled(value) {
     enabled = value !== false;
     if (!enabled) stop();
+    if (enabled) warm();
   }
 
   function onVoices(cb) {
@@ -95,6 +132,8 @@
     speak: speak,
     stop: stop,
     setEnabled: setEnabled,
+    whenReady: whenReady,
+    error: error,
     onVoices: onVoices,
     onEnd: onEnd
   };

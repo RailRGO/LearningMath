@@ -335,7 +335,22 @@
           progress.recent = [];
           persist();
           audio.play('tap');
-          showScreen(renderHome());
+          // Обновляем только шкалу и подпись. Полная перерисовка главной
+          // выглядела как перезагрузка страницы (мигание, сброс скролла).
+          var row = dot.parentNode;
+          Array.prototype.forEach.call(row.querySelectorAll('.level-dot'), function (d) {
+            var n = Number(d.dataset.level);
+            d.classList.toggle('on', n <= lvl);
+            d.classList.toggle('current', n === lvl);
+            d.setAttribute('aria-current', n === lvl ? 'true' : 'false');
+          });
+          var hint = row.querySelector('.level-hint');
+          if (hint) {
+            hint.textContent = '';
+            var strong = el('strong', null, 'Уровень ' + lvl);
+            hint.appendChild(strong);
+            hint.appendChild(el('span', null, ' из 10 — можно выбрать самому, а задания подстроятся'));
+          }
         });
         levelRow.appendChild(dot);
       })(i);
@@ -805,29 +820,40 @@
     btn.setAttribute('aria-label', 'Послушать задание');
     btn.appendChild(el('span', 'ico-sound'));
     var speaking = false;
+    var stopTimer = null;
+    function idle() {
+      speaking = false;
+      btn.classList.remove('playing');
+      if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
+    }
     on(btn, 'click', function () {
       audio.unlock();
-      if (!speech.supported() || !speech.ready()) {
-        showFeedback('hint', 'Голос не нашёлся в этом браузере — но задание можно прочитать.');
+      if (speaking) { speech.stop(); idle(); return; }
+      if (!speech.supported()) {
+        showFeedback('hint', 'В этом браузере озвучки нет — но задание можно прочитать.');
         return;
       }
-      if (speaking) {
-        speech.stop();
-        speaking = false;
-        btn.classList.remove('playing');
-        return;
-      }
-      speaking = true;
-      btn.classList.add('playing');
-      speech.speak(task.speak);
-      speech.onEnd && speech.onEnd(function () {
-        speaking = false;
-        btn.classList.remove('playing');
+      // Голоса приходят асинхронно: ждём их, а не объявляем сразу «нет голоса»
+      speech.whenReady(function (ok) {
+        if (!ok) {
+          showFeedback('hint', 'Не нашёл ни одного голоса в системе — прочитай, пожалуйста, задание вслух.');
+          return;
+        }
+        speaking = true;
+        btn.classList.add('playing');
+        speech.speak(task.speak, function (err) {
+          idle();
+          if (err === 'not-allowed') {
+            showFeedback('hint', 'Браузер запретил озвучку. Разреши звук для этой страницы и нажми ещё раз.');
+          }
+        });
+        // страховка, если onend не придёт вовсе
+        stopTimer = setTimeout(idle, 20000);
       });
-      setTimeout(function () { speaking = false; btn.classList.remove('playing'); }, 9000);
     });
     return btn;
   }
+
 
   /* Подсказка — прямой ответ на частое поведение ребёнка «ёкнуло — попробую»:
      маленькая кнопка-чип внизу карточки, после ошибок она раскрывает ответ. */

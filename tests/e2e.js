@@ -145,6 +145,30 @@ function ok(c,m){ if(!c){ console.log('FAIL:',m); fails++; } }
   ok(p1 && p1.xp>0,'xp gained');
   ok(p1 && ((p1.totalMinutes||0)>0 || (p1.totals.seconds||0)>0),'time recorded');
 
+  // рисунок не должен врать условию: «12 яблок +3» при 15 яблоках
+  const lie=(function(){
+    const V=window.Schet.visuals;
+    const big=V.render({type:'emoji',items:[{emoji:'🍎',count:24}]});
+    const small=V.render({type:'emoji',items:[{emoji:'🍎',count:6}]});
+    const grid=V.render({type:'grid',rows:5,cols:5,emoji:'🍎'});
+    const box=window.document.createElement('div');
+    if(big) box.appendChild(big);
+    if(small) box.appendChild(small);
+    if(grid) box.appendChild(grid);
+    window.document.body.appendChild(box);
+    const res={
+      big:!!big, small:!!small, grid:!!grid,
+      smallItems: small? small.querySelectorAll('.group-item').length : 0,
+      plus: box.textContent.indexOf('+')>=0
+    };
+    box.remove();
+    return res;
+  })();
+  ok(!lie.big,'рисунок на 24 предмета не рисуется — не врёт условию');
+  ok(!lie.grid,'рисунок 5×5 больше лимита не рисуется');
+  ok(lie.small && lie.smallItems===6,'рисунок на 6 предметов показывает ровно 6');
+  ok(!lie.plus,'в рисунке нет «+N»');
+
   // навигация
   const homeBtn=qa('.result-card .result-actions .btn.ghost').find(b=>/На главную/.test(b.textContent));
   click(homeBtn); await tick(120);

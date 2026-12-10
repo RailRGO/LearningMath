@@ -14,22 +14,29 @@
     return node;
   }
 
+  // Больше этого числа предметов рисунок перестаёт помогать и начинает путать.
+  var MAX_ITEMS = 20;
+
   function counting(count, emoji) {
+    if (!count || count > MAX_ITEMS) return null;
     var wrap = el('div', 'visual visual-count');
     var group = el('div', 'count-group');
-    var total = Math.min(count, 20);
-    for (var i = 0; i < total; i++) {
+    group.setAttribute('role', 'img');
+    group.setAttribute('aria-label', count + ' шт.');
+    for (var i = 0; i < count; i++) {
       var item = el('span', 'count-item', emoji || '⭐');
       item.style.animationDelay = i * 40 + 'ms';
       group.appendChild(item);
     }
     wrap.appendChild(group);
-    if (count > 20) wrap.appendChild(el('span', 'count-more', '+' + (count - 20)));
     return wrap;
   }
 
   function grid(rows, cols, emoji) {
+    if (!rows || !cols || rows * cols > MAX_ITEMS) return null;
     var wrap = el('div', 'visual visual-grid');
+    wrap.setAttribute('role', 'img');
+    wrap.setAttribute('aria-label', (rows * cols) + ' шт.');
     for (var r = 0; r < rows; r++) {
       var row = el('div', 'grid-row');
       for (var c = 0; c < cols; c++) {
@@ -41,12 +48,19 @@
   }
 
   function emojiGroups(items) {
+    // Никаких «12 яблок +3»: если предметов больше, чем можно честно
+    // нарисовать, рисунок убираем совсем. Картинка не должна врать условию.
+    var groups = items || [];
+    for (var g = 0; g < groups.length; g++) {
+      if ((groups[g].count || 0) > MAX_ITEMS) return null;
+    }
     var wrap = el('div', 'visual visual-groups');
-    (items || []).forEach(function (group) {
+    groups.forEach(function (group) {
       var box = el('div', 'group-box');
-      var count = Math.min(group.count || 0, 12);
+      var count = group.count || 0;
+      box.setAttribute('role', 'img');
+      box.setAttribute('aria-label', count + ' шт.');
       for (var i = 0; i < count; i++) box.appendChild(el('span', 'group-item', group.emoji || '⭐'));
-      if ((group.count || 0) > 12) box.appendChild(el('span', 'count-more', '+' + (group.count - 12)));
       wrap.appendChild(box);
     });
     return wrap;
