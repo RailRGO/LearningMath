@@ -5,7 +5,7 @@
   "description": "«счёт.» — математика для начальной школы в семейном хабе",
   "scripts": {
     "dev": "http-server public -p 8123 -c-1",
-    "test": "node tests/engine-test.js && node tests/generators-smoke.js && node tests/e2e.js",
+    "test": "node tests/engine-test.js && node tests/generators-smoke.js && node tests/adult-test.js && node tests/e2e.js",
     "shots": "node tests/screenshots.js",
     "deploy": "npx wrangler pages deploy public"
   },
