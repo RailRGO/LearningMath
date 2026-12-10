@@ -27,8 +27,31 @@
     return !!synth && typeof global.SpeechSynthesisUtterance === 'function';
   }
 
+  /** Можно ли реально говорить: синтез есть и хотя бы один голос найден. */
+  function ready() {
+    if (!supported()) return false;
+    var voices = [];
+    try { voices = synth.getVoices() || []; } catch (e) { voices = []; }
+    return voices.length > 0;
+  }
+
+  var warmed = false;
+  function warm() {
+    if (warmed || !supported()) return;
+    warmed = true;
+    try { synth.getVoices(); } catch (e) { /* ignore */ }
+    // пустая фраза «прогревает» очередь синтеза, чтобы первая реальная не потерялась
+    try {
+      var u = new global.SpeechSynthesisUtterance(' ');
+      u.volume = 0;
+      u.lang = 'ru-RU';
+      synth.speak(u);
+    } catch (e) { /* ignore */ }
+  }
+
   function speak(text) {
     if (!enabled || !supported() || !text) return;
+    warm();
     stop();
     try {
       var u = new global.SpeechSynthesisUtterance(String(text));
@@ -56,11 +79,23 @@
     try { synth.addEventListener('voiceschanged', cb); } catch (e) { /* Safari old */ }
   }
 
+  /** Колбэк окончания фразы (для кнопки «послушать»). */
+  var endCb = null;
+  function onEnd(cb) { endCb = cb; }
+  if (synth) {
+    try {
+      synth.addEventListener('end', function () { if (endCb) { var f = endCb; endCb = null; f(); } });
+      synth.addEventListener('error', function () { if (endCb) { var f = endCb; endCb = null; f(); } });
+    } catch (e) { /* ignore */ }
+  }
+
   Schet.speech = {
     supported: supported,
+    ready: ready,
     speak: speak,
     stop: stop,
     setEnabled: setEnabled,
-    onVoices: onVoices
+    onVoices: onVoices,
+    onEnd: onEnd
   };
 })(typeof window !== 'undefined' ? window : globalThis);

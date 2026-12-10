@@ -261,18 +261,34 @@ h1, h2, h3, p { margin: 0; }
 .badge .ico { width: 18px; height: 18px; position: relative; display: inline-block; }
 .xp-badge .ico { background: linear-gradient(135deg, #7c5cff, #3ea6ff); border-radius: 6px 8px 6px 8px; transform: skewX(-8deg); }
 .streak-badge .ico { background: linear-gradient(135deg, #ffb84d, #ff7a45); border-radius: 50% 50% 50% 6px; transform: rotate(-45deg); }
-.sound-btn .ico-sound { width: 20px; height: 18px; display: inline-block; position: relative; }
-.sound-btn .ico-sound::before {
+/* иконка звука — общая для кнопки в шапке и «послушать задание» */
+.ico-sound { width: 20px; height: 18px; display: inline-block; position: relative; }
+.ico-sound::before {
   content: '';
-  position: absolute; left: 0; top: 5px; width: 6px; height: 8px; background: currentColor; border-radius: 2px;
+  position: absolute; left: 0; top: 5px; width: 6px; height: 8px;
+  background: currentColor; border-radius: 2px;
 }
-.sound-btn .ico-sound::after {
+.ico-sound::after {
   content: '';
   position: absolute; left: 5px; top: 1px;
-  border-left: 9px solid currentColor; border-top: 8px solid transparent; border-bottom: 8px solid transparent;
+  border-left: 9px solid currentColor;
+  border-top: 8px solid transparent;
+  border-bottom: 8px solid transparent;
 }
 .sound-btn.off .ico-sound { opacity: 0.45; }
 .sound-btn.off .ico-sound::after { border-left-color: currentColor; }
+/* «выключено» — рисуем перечёркивание */
+.sound-btn.off { position: relative; color: #b23a52; }
+.sound-btn.off::after {
+  content: '';
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 26px; height: 2px;
+  margin: -1px 0 0 -13px;
+  background: currentColor;
+  transform: rotate(-45deg);
+  border-radius: 2px;
+}
 
 /* навигация — только текст: дети 6–10 лет понимают подпись лучше, чем
    абстрактный кружок, а эмодзи в шапке выглядят по-разному в каждом браузере. */
@@ -401,6 +417,9 @@ h1, h2, h3, p { margin: 0; }
 .link-btn:hover { color: var(--accent-1); }
 
 :focus-visible { outline: 3px solid rgba(124, 92, 255, 0.55); outline-offset: 3px; }
+/* программный фокус на «Дальше» не должен рисовать второе кольцо поверх тени */
+.play-actions .next-btn:focus { outline: none; }
+.play-actions .next-btn:focus-visible { outline: 3px solid rgba(124, 92, 255, 0.55); outline-offset: 3px; }
 
 /* --- главный экран -------------------------------------------------------- */
 .hero {
@@ -535,11 +554,11 @@ h1, h2, h3, p { margin: 0; }
 /* На телефоне вся полоска — в одну строку: точки, «1/5», навык и выход. */
 @media (max-width: 720px) {
   .round-bar { gap: 8px; flex-wrap: nowrap; }
-  .round-dots { min-width: 0; }
+  .round-bar .round-dots { min-width: 0; }
   .round-bar .chip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .round-count { font-size: 14px; }
-  .round-bar .skill-badge { font-size: 12px; padding: 4px 8px; max-width: 40vw; }
-  .round-bar .icon-btn { width: 40px; height: 40px; flex-shrink: 0; }
+  .round-bar .round-count { font-size: 14px; white-space: nowrap; flex-shrink: 0; }
+  .round-bar .skill-badge { font-size: 12px; padding: 4px 8px; max-width: 34vw; }
+  .round-bar .icon-btn { width: 36px; height: 36px; min-width: 36px; flex-shrink: 0; font-size: 15px; }
 }
 .round-dots { display: flex; gap: 6px; flex: 1; min-width: 140px; }
 .round-dot {
@@ -554,7 +573,7 @@ h1, h2, h3, p { margin: 0; }
 .round-dot.ok { background: linear-gradient(90deg, #43c98b, #7ce0a5); }
 .round-dot.retry { background: linear-gradient(90deg, #ffc46b, #ffd89b); }
 .round-dot.current.ok, .round-dot.current.retry { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9); }
-.round-count { font-weight: 900; color: var(--ink-soft); font-size: 15px; }
+.round-count { font-weight: 900; color: var(--ink-soft); font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .skill-badge { font-size: 13px; }
 
 .task-card {
@@ -583,7 +602,10 @@ h1, h2, h3, p { margin: 0; }
   background: rgba(255, 255, 255, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.8);
 }
-.icon-btn.listen { width: 52px; height: 52px; font-size: 22px; flex-shrink: 0; }
+.icon-btn.listen { width: 52px; height: 52px; font-size: 22px; flex-shrink: 0; display: grid; place-items: center; color: var(--ink-soft); }
+.icon-btn.listen .ico-sound { width: 22px; height: 20px; }
+.icon-btn.listen.playing { background: rgba(124, 92, 255, 0.18); color: #4b2fd6; animation: pulse 1.1s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
 
 .prompt-row {
   display: flex;
@@ -655,7 +677,15 @@ h1, h2, h3, p { margin: 0; }
 .choice-value { font-family: var(--font-display); font-size: clamp(26px, 4vw, 34px); font-weight: 700; }
 .choice-btn.chosen { border-color: rgba(124, 92, 255, 0.8); background: linear-gradient(135deg, rgba(124, 92, 255, 0.18), rgba(62, 166, 255, 0.18)); }
 .choice-btn.right { border-color: rgba(47, 207, 154, 0.85); background: linear-gradient(135deg, rgba(47, 207, 154, 0.24), rgba(116, 223, 124, 0.24)); animation: pop 0.35s ease; }
-.choice-btn.wrong { border-color: rgba(255, 184, 77, 0.9); background: linear-gradient(135deg, rgba(255, 184, 77, 0.2), rgba(255, 138, 92, 0.2)); animation: shake 0.32s ease; }
+.choice-btn.wrong { animation: shake 0.32s ease; }
+.choice-btn.wrong, .choice-btn.wrong:disabled {
+  background: rgba(255, 143, 163, 0.16);
+  border-color: rgba(226, 84, 112, 0.45);
+  color: #a3324b;
+  text-decoration: line-through;
+  opacity: 1;
+  cursor: default;
+}
 @keyframes pop { 0% { transform: scale(0.96); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }
 @keyframes shake {
   0%, 100% { transform: translateX(0); }
@@ -714,6 +744,8 @@ h1, h2, h3, p { margin: 0; }
 .key-btn:active { transform: scale(0.95); }
 .key-btn.del { font-size: 22px; color: var(--ink-soft); }
 .key-btn.ok { background: linear-gradient(135deg, var(--accent-1), var(--accent-2)); color: #fff; border-color: transparent; font-size: 0; }
+.key-btn.ok:disabled { background: rgba(255, 255, 255, 0.62); box-shadow: none; opacity: 0.55; cursor: default; }
+.key-btn.ok:disabled::before { border-color: rgba(32, 36, 60, 0.45); }
 .key-btn.ok::before {
   content: '';
   display: block;
@@ -722,8 +754,8 @@ h1, h2, h3, p { margin: 0; }
   border-left: 3px solid #fff; border-bottom: 3px solid #fff;
   transform: rotate(-45deg) translate(1px, -2px);
 }
-.key-btn.del { font-size: 0; }
-.key-btn.del::before { content: '⌫'; font-size: 22px; }
+.key-btn.del { font-size: 14px; font-weight: 800; letter-spacing: 0.01em; color: var(--ink-soft); }
+.key-btn.del::before { content: none; }
 
 .pairs-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .pair-card {
@@ -844,14 +876,16 @@ h1, h2, h3, p { margin: 0; }
 .feedback.explain { color: var(--ink-soft); background: rgba(255, 255, 255, 0.55); padding: 10px 14px; }
 
 .task-tools { display: flex; justify-content: center; }
-.play-actions { display: flex; justify-content: center; margin-top: 16px; }
 .answer-area.answered { opacity: 0.65; }
 .answer-area.answered button { cursor: default; }
-.next-btn, .check-btn { min-width: 220px; }
-/* клавиатура ввода уже содержит ✓, поэтому отдельная «Проверить» прячется,
-   пока не введена первая цифра; иначе она дублирует ✓ и висит серой. */
-.play-actions .check-btn { display: none; }
-.play-actions.keypad-ready .check-btn { display: inline-flex; }
+/* «Дальше» — отдельно от карточки, с воздухом: не слипается с клавиатурой */
+.play-actions { display: flex; justify-content: center; margin-top: 22px; }
+.play-actions .next-btn { min-width: 220px; }
+.play-actions .btn.is-hidden { display: none; }
+
+.play-body .task-card { max-width: 660px; width: 100%; margin-inline: auto; align-self: center; }
+/* задания с картинкой/историей шире — им нужен простор */
+.play-body .task-card:has(.story-row) { max-width: 880px; }
 
 /* --- результат ----------------------------------------------------------- */
 .result-card { padding: 28px 26px; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
@@ -1035,7 +1069,8 @@ h1, h2, h3, p { margin: 0; }
   .choice-btn { min-height: 72px; }
   .pairs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .key-btn { min-height: 58px; }
-  .next-btn, .check-btn { width: 100%; min-width: 0; }
+  .play-actions { margin-top: 16px; }
+  .play-actions .next-btn { width: 100%; min-width: 0; }
   .progress-stats { grid-template-columns: repeat(2, 1fr); }
   .result-stats { gap: 8px; }
   .result-value { font-size: 20px; }

@@ -24,6 +24,9 @@
   var progress = engine.defaultProgress();
   var profile = null;
 
+  // true: подсказка уже показана и кнопка теперь раскрывает ответ
+  var revealArmed = false;
+
   var view = {
     screen: 'home',
     grade: null,
@@ -38,6 +41,7 @@
     typed: '',
     comparePick: null,
     pairs: { picked: null, done: [], wrong: [] },
+    revealArmed: false,
     summary: null,
     t0: 0,
     pendingBadges: [],
@@ -132,11 +136,20 @@
     soundBtn.setAttribute('aria-label', 'Звук');
     soundBtn.title = 'Звук';
     on(soundBtn, 'click', function () {
-      progress.settings.sound = !progress.settings.sound;
+      var on = progress.settings.sound === false; // сейчас выключено → включаем
+      progress.settings.sound = on;
       applyPrefs();
       persist();
-      soundBtn.classList.toggle('off', !progress.settings.sound);
-      audio.play('tap');
+      soundBtn.classList.toggle('off', !on);
+      soundBtn.setAttribute('aria-label', on ? 'Звук включён' : 'Звук выключен');
+      soundBtn.title = on ? 'Звук включён — нажми, чтобы выключить' : 'Звук выключен — нажми, чтобы включить';
+      if (on) {
+        audio.unlock();
+        audio.play('correct');
+        say('Звук включён');
+      } else {
+        say('Звук выключен');
+      }
     });
     right.appendChild(soundBtn);
     bar.appendChild(right);
@@ -309,13 +322,27 @@
     var levelRow = el('div', 'level-row');
     levelRow.appendChild(el('span', 'level-label', 'Сложность:'));
     for (var i = 1; i <= 10; i++) {
-      var dot = el('span', 'level-dot' + (i <= progress.level ? ' on' : ''));
-      dot.title = 'Уровень ' + i;
-      levelRow.appendChild(dot);
+      (function (lvl) {
+        var dot = el('button', 'level-dot' + (lvl <= progress.level ? ' on' : ''));
+        dot.type = 'button';
+        dot.dataset.level = String(lvl);
+        dot.title = 'Уровень ' + lvl;
+        dot.setAttribute('aria-label', 'Уровень ' + lvl);
+        if (lvl === progress.level) dot.classList.add('current');
+        on(dot, 'click', function () {
+          if (progress.level === lvl) return;
+          progress.level = lvl;
+          progress.recent = [];
+          persist();
+          audio.play('tap');
+          showScreen(renderHome());
+        });
+        levelRow.appendChild(dot);
+      })(i);
     }
     var lvlHint = el('span', 'level-hint');
     lvlHint.appendChild(el('strong', null, 'Уровень ' + progress.level));
-    lvlHint.appendChild(el('span', null, ' из 10 — задания подстраиваются сами'));
+    lvlHint.appendChild(el('span', null, ' из 10 — можно выбрать самому, а задания подстроятся'));
     levelRow.appendChild(lvlHint);
     gradeBox.appendChild(levelRow);
     main.appendChild(gradeBox);
@@ -374,6 +401,7 @@
   function showTask() {
     speech.stop();
     view.attempts = 0;
+    revealArmed = false;
     view.locked = false;
     view.chosen = null;
     view.typed = '';
@@ -420,14 +448,8 @@
     if (task.story) {
       var storyRow = el('div', 'story-row');
       storyRow.appendChild(el('div', 'story-text', task.story));
-      if (speech.supported()) {
-        var listen = el('button', 'icon-btn listen', '🔊');
-        listen.type = 'button';
-        listen.title = 'Послушать';
-        listen.setAttribute('aria-label', 'Послушать задание');
-        on(listen, 'click', function () { speech.speak(task.speak); });
-        storyRow.appendChild(listen);
-      }
+      var listen = listenButton(task);
+      if (listen) storyRow.appendChild(listen);
       card.appendChild(storyRow);
     }
     var visual = visuals.render(task.visual);
@@ -449,13 +471,9 @@
       var promptEl = el('div', 'prompt-row');
       var isEquation = /[=+−×÷]/.test(task.prompt);
       promptEl.appendChild(el('div', 'task-title' + (isEquation ? '' : ' wrap'), task.prompt));
-      if (!task.story && speech.supported()) {
-        var pb = el('button', 'icon-btn listen', '🔊');
-        pb.type = 'button';
-        pb.title = 'Послушать';
-        pb.setAttribute('aria-label', 'Послушать задание');
-        on(pb, 'click', function () { speech.speak(task.speak); });
-        promptEl.appendChild(pb);
+      if (!task.story) {
+        var pb = listenButton(task);
+        if (pb) promptEl.appendChild(pb);
       }
       card.appendChild(promptEl);
     }
@@ -482,14 +500,6 @@
     playBody.appendChild(card);
 
     var actions = el('div', 'play-actions');
-    if (task.kind === 'input' && view.typed) actions.classList.add('keypad-ready');
-    var check = el('button', 'btn primary big check-btn');
-    check.type = 'button';
-    check.id = 'check-btn';
-    check.textContent = 'Проверить';
-    check.disabled = task.kind === 'input' ? !view.typed : true;
-    on(check, 'click', checkInput);
-    if (task.kind === 'input') actions.appendChild(check);
     var next = el('button', 'btn primary big next-btn');
     next.type = 'button';
     next.id = 'next-btn';
@@ -497,14 +507,15 @@
     next.hidden = true;
     next.classList.add('is-hidden');
     on(next, 'click', function () {
-      if (view.index >= view.tasks.length - 1) finish();
-      else {
-        view.index += 1;
-        showTask();
-      }
+      if (view.locked && view.index >= view.tasks.length - 1) { finish(); return; }
+      if (view.locked) { view.index += 1; showTask(); return; }
+      // не случилось «Дальше» без ответа — подскажем, что делать
+      showFeedback('hint', 'Сначала ответь — можно выбрать вариант или открыть его.');
     });
     actions.appendChild(next);
     playBody.appendChild(actions);
+    // «Дальше» на виду только после ответа, а не висит серой загадкой
+    next.addEventListener('focus', function () { if (!view.locked) next.blur(); });
 
     return s.root;
   }
@@ -544,13 +555,15 @@
     display.textContent = view.typed || '—';
     board.appendChild(display);
     var pad = el('div', 'keypad');
-    var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '✓'];
+    var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'стереть', '0', '✓'];
     keys.forEach(function (key) {
-      var btn = el('button', 'key-btn' + (key === '✓' ? ' ok' : '') + (key === '⌫' ? ' del' : ''));
+      var isOk = key === '✓';
+      var btn = el('button', 'key-btn' + (isOk ? ' ok' : '') + (key === 'стереть' ? ' del' : ''));
       btn.type = 'button';
       btn.dataset.key = key;
       btn.textContent = key;
-      btn.setAttribute('aria-label', key === '⌫' ? 'Стереть' : key === '✓' ? 'Проверить' : key);
+      btn.setAttribute('aria-label', key === 'стереть' ? 'Стереть' : isOk ? 'Проверить ответ' : key);
+      if (isOk) btn.disabled = !view.typed;
       on(btn, 'click', function () { pressKey(key); });
       pad.appendChild(btn);
     });
@@ -581,6 +594,7 @@
 
   function pressKey(key) {
     if (!view.task || view.locked) return;
+    if (key === 'стереть') key = '⌫';
     if (key === '⌫') {
       view.typed = view.typed.slice(0, -1);
       audio.play('tap');
@@ -595,10 +609,8 @@
     }
     var display = document.getElementById('input-display');
     if (display) display.textContent = view.typed || '—';
-    var check = document.getElementById('check-btn');
-    if (check) check.disabled = !view.typed || view.locked;
-    var actions = app && app.querySelector('.play-actions');
-    if (actions) actions.classList.toggle('keypad-ready', !!view.typed);
+    var okBtn = app && app.querySelector('.key-btn.ok');
+    if (okBtn) okBtn.disabled = !view.typed || view.locked;
     say(view.typed ? 'Введено ' + view.typed.split('').join(' ') : 'Пусто');
   }
 
@@ -617,8 +629,6 @@
       b.classList.remove('chosen', 'wrong', 'right');
     });
     btn.classList.add('chosen');
-    var check = document.getElementById('check-btn');
-    if (check) check.disabled = false;
     setTimeout(function () { submitChoice(value, btn); }, 160);
   }
 
@@ -655,7 +665,6 @@
       return;
     }
     var display = document.getElementById('input-display');
-    var check = document.getElementById('check-btn');
     if (view.attempts === 0) {
       view.attempts = 1;
       audio.play('retry');
@@ -666,7 +675,8 @@
       if (hintBtn) hintBtn.querySelector('span').textContent = '👀 Показать ответ';
       if (display) display.textContent = '—';
       view.typed = '';
-      if (check) check.disabled = true;
+      var okBtn = app && app.querySelector('.key-btn.ok');
+      if (okBtn) okBtn.disabled = true;
       return;
     }
     revealAnswer(value, null);
@@ -677,8 +687,9 @@
     if (btn) {
       btn.classList.remove('chosen');
       btn.classList.add('wrong');
+      btn.disabled = true;
     }
-    if (view.attempts < 2) {
+    if (view.attempts < 3) {
       audio.play('retry');
       showFeedback('nudge', 'Почти! Попробуй ещё раз. 💡 ' + view.task.hint);
       say('Почти! Попробуй ещё раз.');
@@ -688,33 +699,32 @@
         view.typed = '';
         var display = document.getElementById('input-display');
         if (display) { display.textContent = '—'; display.classList.remove('right'); }
-        var check = document.getElementById('check-btn');
-        if (check) check.disabled = true;
-        var actions = app && app.querySelector('.play-actions');
-        if (actions) actions.classList.remove('keypad-ready');
+        var okBtn = app && app.querySelector('.key-btn.ok');
+        if (okBtn) okBtn.disabled = true;
       }
       return;
     }
-    // третья неудача — часть вариантов просто убираем, чтобы ответ
-    // не оставался под россыпью неправильных кнопок
-    if (view.task.kind === 'choice' || view.task.kind === 'compare') {
-      Array.prototype.forEach.call(
-        document.querySelectorAll(view.task.kind === 'choice' ? '.choice-btn.wrong' : '.sign-btn.wrong'),
-        function (b) { b.classList.remove('wrong'); }
-      );
-    }
+    // третья неудача — показываем ответ, но не «выключаем» ребёнка из задания
     revealAnswer(value, btn);
   }
 
   function revealAnswer(value, btn) {
     view.locked = true;
+    var hintBtn = document.getElementById('hint-btn');
+    if (hintBtn && hintBtn.parentNode) hintBtn.parentNode.removeChild(hintBtn);
     audio.play('retry');
     showFeedback('explain', 'Верный ответ: ' + view.task.answer + '. ' + view.task.explain);
     say('Верный ответ: ' + view.task.answer + '. ' + view.task.explain);
     highlightAnswer();
     record({ correct: false, firstTry: false, revealed: true, seconds: secondsOnTask() });
+    // клавиатура уже не нужна: без неё «Дальше» видно целиком на телефоне
+    var pad = app && app.querySelector('.keypad');
+    if (pad && pad.parentNode) pad.parentNode.removeChild(pad);
     var next = setNext(view.index === view.tasks.length - 1 ? 'Завершить' : 'Дальше');
-    if (next) next.focus();
+    if (next) {
+      next.focus();
+      try { next.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { /* ignore */ }
+    }
     fixAnswerArea();
   }
 
@@ -786,6 +796,39 @@
   }
 
 
+  /* Кнопка «послушать»: озвучка необязательна, но кнопка должна давать
+     понятную обратную связь, даже если браузер не умеет говорить. */
+  function listenButton(task) {
+    var btn = el('button', 'icon-btn listen');
+    btn.type = 'button';
+    btn.title = 'Послушать задание';
+    btn.setAttribute('aria-label', 'Послушать задание');
+    btn.appendChild(el('span', 'ico-sound'));
+    var speaking = false;
+    on(btn, 'click', function () {
+      audio.unlock();
+      if (!speech.supported() || !speech.ready()) {
+        showFeedback('hint', 'Голос не нашёлся в этом браузере — но задание можно прочитать.');
+        return;
+      }
+      if (speaking) {
+        speech.stop();
+        speaking = false;
+        btn.classList.remove('playing');
+        return;
+      }
+      speaking = true;
+      btn.classList.add('playing');
+      speech.speak(task.speak);
+      speech.onEnd && speech.onEnd(function () {
+        speaking = false;
+        btn.classList.remove('playing');
+      });
+      setTimeout(function () { speaking = false; btn.classList.remove('playing'); }, 9000);
+    });
+    return btn;
+  }
+
   /* Подсказка — прямой ответ на частое поведение ребёнка «ёкнуло — попробую»:
      маленькая кнопка-чип внизу карточки, после ошибок она раскрывает ответ. */
   function taskHintChip() {
@@ -797,10 +840,14 @@
     btn.appendChild(label);
     on(btn, 'click', function () {
       audio.play('tap');
-      if (view.attempts >= 2) {
+      // Минимум одна подсказка — прежде чем ответ откроется: так у ребёнка
+      // остаётся шанс додуматься самому. Но больше ждать не нужно.
+      if (revealArmed) {
         revealAnswer(view.typed, null);
         return;
       }
+      revealArmed = true;
+      label.textContent = '👀 Показать ответ';
       showFeedback('hint', '💡 ' + view.task.hint);
       say(view.task.hint);
     });
@@ -1119,7 +1166,10 @@
     var back = el('button', 'btn primary');
     back.type = 'button';
     back.textContent = 'Понятно!';
-    on(back, 'click', function () { renderHome(); });
+    on(back, 'click', function () {
+      audio.play('tap');
+      showScreen(renderHome());
+    });
     card.appendChild(back);
     main.appendChild(card);
     return s.root;
@@ -1206,6 +1256,12 @@
     while (app.firstChild) app.removeChild(app.firstChild);
     start(progress);
   }
+
+  // Первый же жест в любом месте страницы разблокирует звук — иначе
+  // «Проверить», подсказка и награды могут остаться беззвучными.
+  ['pointerdown', 'touchstart', 'keydown'].forEach(function (evt) {
+    global.addEventListener(evt, function () { audio.unlock(); }, { once: true, passive: true });
+  });
 
   global.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && view.screen === 'play') {

@@ -113,8 +113,8 @@ function ok(c,m){ if(!c){ console.log('FAIL:',m); fails++; } }
       if(q('.key-btn')){
         const seven=qa('.key-btn').find(b=>b.dataset.key==='7');
         if(seven) click(seven);
-        const check=q('.check-btn');
-        if(check && !check.disabled) click(check);
+        const ok=qa('.key-btn').find(b=>b.dataset.key==='✓');
+        if(ok && !ok.disabled) click(ok);
         await tick(340);
         continue;
       }
