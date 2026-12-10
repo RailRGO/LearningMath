@@ -61,6 +61,15 @@
     return n + ' \u20BD';
   }
 
+  /** Склонение после числа: 1 день, 2 дня, 5 дней. */
+  function plural(n, one, few, many) {
+    var n10 = n % 10;
+    var n100 = n % 100;
+    if (n10 === 1 && n100 !== 11) return one;
+    if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return few;
+    return many;
+  }
+
   // ------------------------------------------------------------ 1. счёт ------
   // Три действия подряд: главная нагрузка — удержать промежуточный итог.
   function mental(r, level) {
@@ -120,11 +129,21 @@
     };
   }
 
-  function percent(r) {
+  function percent(r, level) {
+    var hard = level >= 5;
+    var harder = level >= 8;
+    // На низком уровне — только «удобные» проценты от круглых чисел.
+    // Дальше появляются 5/15/30/40 и неудобные суммы: 15% от 240.
+    var percents = harder
+      ? [5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
+      : hard ? [10, 15, 20, 25, 30, 50] : [10, 20, 25, 50];
+    var bases = harder
+      ? [120, 160, 240, 280, 360, 420, 450, 560, 640, 750, 800, 1250]
+      : hard ? [120, 200, 400, 500, 800, 1000, 1500] : [200, 400, 500, 800, 1000];
     var kinds = [
       function () {
-        var base = pick(r, [200, 400, 500, 800, 1000, 1200, 1500, 2000]);
-        var p = pick(r, [10, 20, 25, 50]);
+        var base = pick(r, bases);
+        var p = pick(r, percents);
         var value = Math.round(base * p / 100);
         return {
           prompt: 'Скидка ' + p + '%. Товар стоит ' + money(base) + '. Сколько скидка?',
@@ -135,8 +154,9 @@
         };
       },
       function () {
-        var price = pick(r, [300, 450, 600, 750, 900, 1200]);
-        var p = pick(r, [10, 20, 25, 30]);
+        var price = pick(r, harder ? [260, 340, 480, 620, 870, 1150, 1480]
+          : hard ? [300, 450, 600, 750, 900, 1200] : [300, 400, 600, 800]);
+        var p = pick(r, percents);
         var save = Math.round(price * p / 100);
         var pay = price - save;
         return {
@@ -148,8 +168,8 @@
         };
       },
       function () {
-        var total = pick(r, [40, 50, 60, 80, 120]);
-        var p = pick(r, [50, 25, 10, 20]);
+        var total = pick(r, harder ? [45, 55, 65, 85, 125] : [40, 50, 60, 80, 120]);
+        var p = pick(r, percents);
         var value = Math.round(total * p / 100);
         return {
           prompt: 'В корзине ' + total + ' конфет. Взяли ' + p + '%. Сколько конфет взяли?',
@@ -174,14 +194,25 @@
     };
   }
 
-  function moneyTask(r) {
+  function moneyTask(r, level) {
     var items = ['хлеб', 'молоко', 'сыр', 'яблоки', 'картофель', 'рыба', 'чай', 'масло'];
     var a = pick(r, items);
     var b = pick(r, items.filter(function (x) { return x !== a; }));
-    var pa = randInt(r, 30, 190);
-    var pb = randInt(r, 40, 260);
+    var big = level >= 5;
+    var pa = big ? randInt(r, 120, 780) : randInt(r, 30, 190);
+    var pb = big ? randInt(r, 140, 1250) : randInt(r, 40, 260);
     var total = pa + pb;
-    var given = total > 400 ? 1000 : total > 200 ? 500 : 300;
+    // Купюра ВСЕГДА должна покрывать покупку: иначе сдача отрицательная
+    // и задача теряет смысл. Считаем ближайшей подходящей купюрой.
+    var notes = [300, 500, 1000, 2000, 5000];
+    var given = notes[notes.length - 1];
+    for (var gi = 0; gi < notes.length; gi++) {
+      if (notes[gi] >= total) { given = notes[gi]; break; }
+    }
+    if (given < total) { total = given - randInt(r, 20, 150); pa = Math.floor(total / 2); pb = total - pa; }
+    // Нулевая сдача — бессмысленная задача («дал ровно, сколько сдачи?»).
+    // Сдвигаем сумму так, чтобы сдача была заметной.
+    if (given === total) { total -= randInt(r, 15, 80); pa = Math.floor(total / 2); pb = total - pa; }
     var change = given - total;
     if (r() < 0.5) {
       return {
@@ -241,8 +272,12 @@
   }
 
   // «Лишнее» число: три подчиняются правилу, четвёртое нет.
-  function odd(r) {
-    var kind = pick(r, ['even', 'mult', 'square']);
+  function odd(r, level) {
+    // Чем выше уровень, тем реже «чётное/нечётное» (слишком просто) и
+    // чаще содержательные правила: делимость на 7, 9, 11, квадраты.
+    var kinds = level >= 7 ? ['mult', 'square', 'digitSum']
+      : level >= 4 ? ['even', 'mult', 'square'] : ['even', 'mult'];
+    var kind = pick(r, kinds);
     var correct;
     var pool;
     var rule;
@@ -252,14 +287,20 @@
       correct = base + 3;
       rule = 'все чётные, а лишнее — нечётное';
     } else if (kind === 'mult') {
-      var m = pick(r, [3, 4, 5, 7]);
-      pool = [m * 2, m * 3, m * 4];
-      correct = m * 5 + 1;
+      var m = level >= 7 ? pick(r, [7, 9, 11]) : pick(r, [3, 4, 5]);
+      // кратные m, но чтобы лишнее не выглядело «просто другим»
+      pool = [m * 3, m * 5, m * 7];
+      correct = m * 8 + 1;
       rule = 'все делятся на ' + m + ', а лишнее — нет';
-    } else {
-      pool = [16, 25, 36];
-      correct = 50;
+    } else if (kind === 'square') {
+      pool = level >= 7 ? [49, 64, 81] : [16, 25, 36];
+      correct = level >= 7 ? 75 : 50;
       rule = 'все — квадраты чисел, а лишнее — нет';
+    } else {
+      // сумма цифр одинаковая
+      pool = [27, 45, 63];
+      correct = 38;
+      rule = 'у всех сумма цифр равна 9, а у лишнего — нет';
     }
     var all = shuffle(r, pool.concat([correct]));
     return {
@@ -281,13 +322,16 @@
    * Поэтому правило выбираем так, чтобы оно не совпадало с очевидной
    * альтернативой — сложение вместо умножения и наоборот.
    */
-  function analog(r) {
+  function analog(r, level) {
     var a, b, c, rule, outA, outC, explain;
     var guard = 0;
+    var hard = level >= 6;
     do {
-      a = randInt(r, 2, 9);
-      b = randInt(r, 2, 9);
-      c = a + randInt(r, 1, 3);
+      // До 5 класса — таблица умножения. Дальше — числа крупнее,
+      // чтобы правило приходилось вычислять, а не узнавать.
+      a = hard ? randInt(r, 11, 24) : randInt(r, 2, 9);
+      b = hard ? randInt(r, 3, 12) : randInt(r, 2, 9);
+      c = a + randInt(r, 1, hard ? 7 : 3);
       var mulOut = a * b;
       var addOut = a + b;
       // Правило «×b» однозначно, только если к той же паре не подходит «+с»
@@ -327,11 +371,21 @@
    * нужно показать плашку с числами и только потом сам вопрос.
    */
   function memory(r, level) {
-    var count = level >= 6 ? 5 : 4;
+    var count = level >= 8 ? 6 : level >= 5 ? 5 : 4;
+    var spread = level >= 8 ? [100, 999] : [10, 99];
     var pool = [];
-    while (pool.length < count) {
-      var v = randInt(r, 10, 99);
+    // Ограничение попыток: если источник случайности «залип» (одинаковые
+    // значения), цикл иначе не завершится и экран зависнет. Добавляем
+    // недостающие числа сдвигом — уникальность важнее случайности.
+    var guard = 0;
+    while (pool.length < count && guard++ < 200) {
+      var v = randInt(r, spread[0], spread[1]);
       if (pool.indexOf(v) === -1) pool.push(v);
+    }
+    var fill = spread[0];
+    while (pool.length < count) {
+      if (pool.indexOf(fill) === -1) pool.push(fill);
+      fill += 1;
     }
     var variants = [
       { q: 'Какое число было первым?', idx: 0 },
@@ -345,7 +399,7 @@
       prompt: chosen.q,
       answer: String(pool[chosen.idx]),
       choices: shuffle(r, pool.slice()),
-      memoryOnLoad: { numbers: pool, seconds: level >= 6 ? 5 : 6 },
+      memoryOnLoad: { numbers: pool, seconds: level >= 8 ? 4 : level >= 5 ? 5 : 6 },
       hint: 'Числа не нужно складывать — только запомнить.',
       explain: 'Числа были: ' + pool.join(', ') + '. ' + chosen.q.replace('?', '') + ' — это ' + pool[chosen.idx] + '.',
       speak: 'Запомни числа: ' + pool.join(', ') + '.'
@@ -393,15 +447,16 @@
     return shuffle(r, out);
   }
 
-  function clock(r) {
+  function clock(r, level) {
     var pad = function (n) { return String(n).padStart(2, '0'); };
     var kind = pick(r, ['after', 'before', 'duration']);
     // Часы берём из дневного диапазона, чтобы не путать «утро/вечер»:
     // для тренировки важно считать, а не разбираться с ночным временем.
-    var h = randInt(r, 7, 20);
-    var m = pick(r, [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]);
+    var h = randInt(r, 7, 22);
+    // На низком уровне минуты кратные 5, на высоком — любые (7:23 + 40 мин).
+    var m = level >= 8 ? randInt(r, 1, 59) : pick(r, [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]);
     if (kind === 'duration') {
-      var add = pick(r, [15, 20, 30, 40, 45, 60, 90]);
+      var add = level >= 6 ? pick(r, [15, 20, 25, 35, 40, 50, 60, 75, 90, 110]) : pick(r, [15, 20, 30, 40, 45]);
       // Не даём ответ вида «17:00»: запись «17:0» на клавиатуре
       // выглядит как ошибка, хотя человек посчитал верно.
       var guard = 0;
@@ -422,7 +477,7 @@
         input: { length: 5 },
         hint: 'Добавь минуты. Если больше 60 — перейди через час: 12:45 + 30 мин = 13:15.',
         explain: hm24(h, m, pad) + ' + ' + add + ' мин = ' + answer + '. Считаем в 24-часовом формате, поэтому после 12 идёт 13.',
-        speak: 'Сейчас ' + h + ' часов ' + m + ' минут. Сколько будет через ' + add + ' минут?'
+        speak: 'Сейчас ' + h + ' ' + plural(h, 'час', 'часа', 'часов') + ' ' + m + ' ' + plural(m, 'минута', 'минуты', 'минут') + '. Сколько будет через ' + add + ' ' + plural(add, 'минуту', 'минуты', 'минут') + '?'
       };
     }
     var ansMin = kind === 'after' ? 60 - m : m;
@@ -437,24 +492,24 @@
       explain: kind === 'after'
         ? 'До ' + hm24(nxt.h, 0, pad) + ' осталось 60 \u2212 ' + m + ' = ' + ansMin + ' мин.'
         : 'От ' + hm24(h, 0, pad) + ' прошло ' + m + ' мин.',
-      speak: 'Сейчас ' + h + ' часов ' + m + ' минут. Сколько минут ' + (kind === 'after' ? 'до следующего часа' : 'прошло с начала часа') + '?'
+      speak: 'Сейчас ' + h + ' ' + plural(h, 'час', 'часа', 'часов') + ' ' + m + ' ' + plural(m, 'минута', 'минуты', 'минут') + '. Сколько минут ' + (kind === 'after' ? 'до следующего часа' : 'прошло с начала часа') + '?'
     };
   }
 
   function measure(r, level) {
     var kind = pick(r, ['length', 'mass', 'time', 'volume']);
     var table = {
-      length: { big: 'м', small: 'см', factor: 100, names: ['верёвка', 'доска', 'штора', 'дорожка'], bigForms: ['метр', 'метра'], smallForms: ['сантиметр', 'сантиметра', 'сантиметров'] },
-      mass: { big: 'кг', small: 'г', factor: 1000, names: ['мешок', 'арбуз', 'пакет', 'ящик'], bigForms: ['килограмм', 'килограмма'], smallForms: ['грамм', 'грамма', 'граммов'] },
-      time: { big: 'ч', small: 'мин', factor: 60, names: ['фильм', 'дорога', 'смена', 'прогулка'], bigForms: ['час', 'часа'], smallForms: ['минута', 'минуты', 'минут'] },
-      volume: { big: 'л', small: 'мл', factor: 1000, names: ['бочка', 'банка', 'канистра', 'ведро'], bigForms: ['литр', 'литра'], smallForms: ['миллилитр', 'миллилитра', 'миллилитров'] }
+      length: { big: 'м', small: 'см', factor: 100, names: ['верёвка', 'доска', 'штора', 'дорожка'], bigForms: ['метр', 'метра', 'метров'], smallForms: ['сантиметр', 'сантиметра', 'сантиметров'] },
+      mass: { big: 'кг', small: 'г', factor: 1000, names: ['мешок', 'арбуз', 'пакет', 'ящик'], bigForms: ['килограмм', 'килограмма', 'килограммов'], smallForms: ['грамм', 'грамма', 'граммов'] },
+      time: { big: 'ч', small: 'мин', factor: 60, names: ['фильм', 'дорога', 'смена', 'прогулка'], bigForms: ['час', 'часа', 'часов'], smallForms: ['минута', 'минуты', 'минут'] },
+      volume: { big: 'л', small: 'мл', factor: 1000, names: ['бочка', 'банка', 'канистра', 'ведро'], bigForms: ['литр', 'литра', 'литров'], smallForms: ['миллилитр', 'миллилитра', 'миллилитров'] }
     };
     var t = table[kind];
     var big = randInt(r, 1, level >= 5 ? 6 : 3);
     var extra = randInt(r, 10, Math.min(t.factor - 1, kind === 'time' ? 50 : 900));
     var answer = big * t.factor + extra;
     var thing = pick(r, t.names);
-    var plural = function (n, forms) {
+    var pluralForms = function (n, forms) {
       var n10 = n % 10, n100 = n % 100;
       if (n10 === 1 && n100 !== 11) return forms[0];
       if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return forms[1];
@@ -467,7 +522,10 @@
       input: { length: String(answer).length },
       hint: '1 ' + t.big + ' = ' + t.factor + ' ' + t.small + '.',
       explain: big + ' ' + t.big + ' = ' + big * t.factor + ' ' + t.small + ', плюс ' + extra + ' — всего ' + answer + ' ' + t.small + '.',
-      speak: thing.charAt(0).toUpperCase() + thing.slice(1) + ' — ' + big + ' ' + plural(big, t.bigForms) + ' и ' + extra + ' ' + plural(extra, t.smallForms) + '. Сколько это ' + plural(extra, t.smallForms) + '?'
+      // Вопрос — всегда в родительном множественном: «сколько это
+      // сантиметров / минут / миллилитров». Раньше подставлялось
+      // склонение от самого числа, и выходило «сколько это миллилитра?».
+      speak: thing.charAt(0).toUpperCase() + thing.slice(1) + ' — ' + big + ' ' + pluralForms(big, t.bigForms) + ' и ' + extra + ' ' + pluralForms(extra, t.smallForms) + '. Сколько это ' + t.smallForms[2] + '?'
     };
   }
 
@@ -475,22 +533,23 @@
    * Житейская задача: два-три действия по тексту. Намеренно про быт,
    * который узнаётся: лекарства, дорога, счета за квартиру.
    */
-  function shop(r) {
+  function shop(r, level) {
+    var hard = level >= 5;
     var templates = [
       function () {
-        var tab = randInt(r, 2, 3);
-        var days = randInt(r, 5, 10);
+        var tab = randInt(r, 2, 3); // 1 никогда: «1 таблетки» неверно
+        var days = hard ? randInt(r, 10, 24) : randInt(r, 5, 10);
         var total = tab * days;
         return {
-          prompt: 'Врач назначил ' + tab + ' таблетки в день. Курс — ' + days + ' дней. Сколько таблеток нужно всего?',
+          prompt: 'Врач назначил ' + tab + ' таблетки в день. Курс — ' + days + ' ' + plural(days, 'день', 'дня', 'дней') + '. Сколько таблеток нужно всего?',
           answer: String(total),
           hint: 'Умножь число таблеток в день на число дней.',
           explain: tab + ' × ' + days + ' = ' + total + ' таблеток.',
-          speak: 'Врач назначил ' + tab + ' таблетки в день на ' + days + ' дней. Сколько таблеток понадобится?'
+          speak: 'Врач назначил ' + tab + ' таблетки в день на ' + days + ' ' + plural(days, 'день', 'дня', 'дней') + '. Сколько таблеток понадобится?'
         };
       },
       function () {
-        var speed = randInt(r, 3, 6);
+        var speed = hard ? randInt(r, 4, 9) : randInt(r, 3, 6);
         var half = r() < 0.5;
         var dist = half ? speed / 2 : speed * 2;
         return {
@@ -502,9 +561,9 @@
         };
       },
       function () {
-        var a = randInt(r, 12, 48) * 10;
-        var b = randInt(r, 8, 26) * 10;
-        var c = randInt(r, 5, 14) * 10;
+        var a = hard ? randInt(r, 120, 680) : randInt(r, 12, 48) * 10;
+        var b = hard ? randInt(r, 90, 460) : randInt(r, 8, 26) * 10;
+        var c = hard ? randInt(r, 70, 340) : randInt(r, 5, 14) * 10;
         var total = a + b + c;
         return {
           prompt: 'Счёт за свет ' + money(a) + ', за воду ' + money(b) + ', газ ' + money(c) + '. Сколько всего?',
