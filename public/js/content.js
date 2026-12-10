@@ -39,7 +39,22 @@
     { emoji: '🚗', one: 'машинка', few: 'машинки', many: 'машинок' }
   ];
 
-  var names = ['Аня', 'Тимур', 'Мила', 'Лев', 'Соня', 'Марк', 'Ева', 'Артём', 'Полина', 'Дима', 'Юля', 'Ваня'];
+  /* Имена для задач: name — именительный, gen — родительный («у Ани»).
+     Без второго падежа получалось «У Аня было», что сразу выдаёт машину. */
+  var names = [
+    { name: 'Аня', gen: 'Ани' },
+    { name: 'Тимур', gen: 'Тимура' },
+    { name: 'Мила', gen: 'Милы' },
+    { name: 'Лев', gen: 'Льва' },
+    { name: 'Соня', gen: 'Сони' },
+    { name: 'Марк', gen: 'Марка' },
+    { name: 'Ева', gen: 'Евы' },
+    { name: 'Артём', gen: 'Артёма' },
+    { name: 'Полина', gen: 'Полины' },
+    { name: 'Дима', gen: 'Димы' },
+    { name: 'Юля', gen: 'Юли' },
+    { name: 'Ваня', gen: 'Вани' }
+  ];
 
   /*
    * Классы. Набор навыков — ориентир по школьной программе, а не жёсткая
@@ -214,12 +229,12 @@
       test: function (s) { return s.totals.helped >= 10; }
     },
     {
-      id: 'streak3', emoji: '📅', title: 'Три дня подряд',
+      id: 'streak3', emoji: '🔆', title: 'Три дня подряд',
       hint: 'Занимайся три дня подряд',
       test: function (s) { return s.streakDays >= 3; }
     },
     {
-      id: 'streak7', emoji: '🗓️', title: 'Целая неделя',
+      id: 'streak7', emoji: '🏆', title: 'Целая неделя',
       hint: 'Семь дней подряд',
       test: function (s) { return s.streakDays >= 7; }
     },
@@ -284,11 +299,28 @@
     idea: ['Выбери класс — и вперёд.', 'Можно потренировать то, что трудно.', 'Не спеши: думать — это нормально.']
   };
 
+  /**
+   * Согласование глагола с количеством: «1 взял», «2 взяли».
+   * Один/одна — зависит от рода слова, но в задачах это всегда предметы,
+   * поэтому берём средний вариант «взяли» для 2+ и «взял» для 1.
+   */
+  function verbFor(count, one, many) {
+    return Number(count) === 1 ? one : many;
+  }
+
+  /** Родительный падеж имени: «у Димы», а не «у Дима». */
+  function nameGen(name) {
+    var hit = names.filter(function (n) { return n.name === name; })[0];
+    return hit ? hit.gen : name;
+  }
+
   Schet.content = {
     plural: plural,
     thingWord: thingWord,
     things: things,
-    names: names,
+    names: names.map(function (n) { return n.name; }),
+    nameGen: nameGen,
+    verbFor: verbFor,
     grades: grades,
     skills: skills,
     titles: titles,

@@ -617,7 +617,11 @@
       checkInput();
       return;
     } else {
-      var max = (view.task.input && view.task.input.length) || 3;
+      // Лимит берём из задания; если его нет — по длине верного ответа,
+      // иначе ответы вроде 1000 невозможно было ввести.
+      var declared = view.task.input && view.task.input.length;
+      var byAnswer = String(view.task.answer == null ? '' : view.task.answer).length;
+      var max = Math.max(declared || 0, byAnswer, 1);
       if (view.typed.length >= max) return;
       view.typed += key;
       audio.play('tap');
@@ -728,8 +732,19 @@
     var hintBtn = document.getElementById('hint-btn');
     if (hintBtn && hintBtn.parentNode) hintBtn.parentNode.removeChild(hintBtn);
     audio.play('retry');
-    showFeedback('explain', 'Верный ответ: ' + view.task.answer + '. ' + view.task.explain);
-    say('Верный ответ: ' + view.task.answer + '. ' + view.task.explain);
+    if (view.task.kind === 'pairs') {
+      // раскрываем пары прямо на карточках: ребёнок видит, что с чем соединяется
+      Array.prototype.forEach.call(document.querySelectorAll('.pair-card'), function (b) {
+        b.classList.add('revealed');
+        b.disabled = true;
+      });
+      showFeedback('explain', '💡 ' + (view.task.displayAnswer || '') + '. ' + view.task.explain);
+      say('Вот верные пары. ' + view.task.explain);
+    } else {
+      var shown = view.task.displayAnswer || view.task.answer;
+      showFeedback('explain', 'Верный ответ: ' + shown + '. ' + view.task.explain);
+      say('Верный ответ: ' + shown + '. ' + view.task.explain);
+    }
     highlightAnswer();
     record({ correct: false, firstTry: false, revealed: true, seconds: secondsOnTask() });
     // клавиатура уже не нужна: без неё «Дальше» видно целиком на телефоне
@@ -1312,6 +1327,8 @@
     start: start,
     setProfile: setProfile,
     getProgress: function () { return progress; },
+    getTask: function () { return view.task; },
+    getScreen: function () { return view.screen; },
     go: go
   };
 })(typeof window !== 'undefined' ? window : globalThis);

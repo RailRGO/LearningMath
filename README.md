@@ -94,3 +94,25 @@ npm run deploy       # npx wrangler pages deploy public
 
 Шрифты Nunito и Unbounded — SIL Open Font License 1.1
 (`public/assets/licenses/`). Иконка и иллюстрации — SVG/CSS в репозитории.
+
+## Шрифты
+
+В `public/assets/fonts/` лежат только нужные подмножества:
+
+- `nunito-*`, `unbounded-*` — текст и заголовки (OFL-1.1);
+- `emoji-subset.woff2` — подмножество Noto Color Emoji (OFL-1.1), 68 символов,
+  которые реально используются в заданиях и наградах. Нужно потому, что в
+  Linux/Android и части Windows-сборок без явного эмодзи-шрифта 🦊⭐🔥
+  отрисовываются пустыми квадратами.
+
+Пересобрать подмножество, если добавились новые эмодзи:
+
+```bash
+pip install fonttools brotli lxml
+python3 - <<'PY'
+from fontTools import subset
+from fontTools.ttLib import TTFont
+# 1. собрать все эмодзи-символы из public/js/*.js и public/index.html
+# 2. subset.populate(unicodes=[...]) и сохранить в public/assets/fonts/emoji-subset.woff2
+PY
+```

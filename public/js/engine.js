@@ -320,7 +320,7 @@
       var b = randInt(r, 2, level >= 5 ? 15 : 8);
       return {
         kind: 'choice',
-        story: 'У ' + name + ' было ' + a + ' ' + content.thingWord(t, a) + '. Мама дала ещё ' + b + '. Сколько стало?',
+        story: 'У ' + content.nameGen(name) + ' было ' + a + ' ' + content.thingWord(t, a) + '. Мама дала ещё ' + b + '. Сколько стало?',
         prompt: 'Сколько стало?',
         visual: { type: 'emoji', items: [{ emoji: t.emoji, count: a }, { emoji: t.emoji, count: b }] },
         answer: a + b,
@@ -334,7 +334,8 @@
       var given = randInt(r, 1, total - 2);
       return {
         kind: 'choice',
-        story: 'На полке было ' + total + ' ' + content.thingWord(t, total) + '. ' + given + ' взяли. Сколько осталось?',
+        story: 'На полке было ' + total + ' ' + content.thingWord(t, total) + '. ' + given + ' ' +
+          content.verbFor(given, 'взял', 'взяли') + '. Сколько осталось?',
         prompt: 'Сколько осталось?',
         visual: { type: 'emoji', items: [{ emoji: t.emoji, count: total }] },
         answer: total - given,
@@ -566,8 +567,9 @@
     var taken = randInt(r, 1, rows * per - 2);
     return {
       kind: 'choice',
-      story: 'У ' + name + ' ' + rows + ' коробки по ' + per + ' ' + content.thingWord(t, per) +
-        '. ' + taken + ' ' + content.thingWord(t, taken) + ' отдали друзьям. Сколько осталось?',
+      story: 'У ' + content.nameGen(name) + ' ' + rows + ' коробки по ' + per + ' ' + content.thingWord(t, per) +
+        '. ' + taken + ' ' + content.thingWord(t, taken) + ' ' +
+        content.verbFor(taken, 'отдал', 'отдали') + ' друзьям. Сколько осталось?',
       prompt: 'Сколько осталось?',
       visual: { type: 'grid', rows: rows, cols: per, emoji: t.emoji },
       answer: rows * per - taken,
@@ -608,10 +610,13 @@
       kind: 'pairs',
       prompt: 'Найди пары: пример и его ответ',
       pairs: left,
+      // answer — служебный маркер: у пар нет одного ответа.
+      // В чате/подсказке показываем человеческое решение, а не «pairs».
       answer: 'pairs',
+      displayAnswer: left.map(function (p) { return p.a + ' → ' + p.b; }).join(', '),
       choices: [],
       hint: 'Сначала реши пример, потом найди его ответ.',
-      explain: 'Пары собраны верно!'
+      explain: 'Каждый пример соединяется со своим результатом.'
     };
   }
 
@@ -647,6 +652,14 @@
     generated.choices = generated.choices || [];
     generated.id = skillId + '-' + Math.floor(r() * 1e9).toString(36);
     generated.speak = (generated.story ? generated.story + ' ' : '') + generated.prompt;
+    // Страховка: клавиатура не должна быть короче ответа, иначе задание
+    // становится нерешаемым (например ответ 1000 при лимите 3 цифры).
+    if (generated.kind === 'input') {
+      var need = String(generated.answer == null ? '' : generated.answer).length;
+      var limit = generated.input && generated.input.length || 0;
+      generated.input = generated.input || {};
+      generated.input.length = Math.max(limit, need, 1);
+    }
     return generated;
   }
 

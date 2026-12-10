@@ -40,6 +40,14 @@
     U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
+  font-family: 'SchetEmoji';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url(assets/fonts/emoji-subset.woff2) format('woff2');
+}
+
+@font-face {
   font-family: 'Unbounded';
   font-style: normal;
   font-display: swap;
@@ -82,11 +90,20 @@
   --glass-bg: rgba(255, 255, 255, 0.56);
   --glass-border: rgba(255, 255, 255, 0.72);
   --target: 64px;
-  --font: 'Nunito', 'Segoe UI', system-ui, sans-serif;
-  --font-display: 'Unbounded', 'Nunito', sans-serif;
+  /* ВАЖНО: без явного эмодзи-шрифта 🦊⭐🔥 рисуются пустыми квадратами
+     на Linux/Android и в части Windows-сборок. Порядок: текст → emoji. */
+  --font: 'Nunito', 'Segoe UI', system-ui, sans-serif, 'SchetEmoji', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Noto Emoji', 'Android Emoji', 'EmojiSymbols';
+  --font-display: 'Unbounded', 'Nunito', 'Segoe UI', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Noto Emoji';
 }
 
 [hidden] { display: none !important; }
+/* элементы-иконки: только эмодзи-стек, без текстовых шрифтов,
+   иначе часть систем подставляет «тофу» вместо глифа */
+.stat-emoji, .btn-emoji, .count-item, .group-item, .grid-item, .pstat-emoji,
+.help-emoji, .mascot-emoji, .badge-emoji, .grade-emoji, .choice-emoji {
+  font-family: 'SchetEmoji', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Noto Emoji', sans-serif;
+  font-variant-emoji: emoji;
+}
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -533,14 +550,25 @@ h1, h2, h3, p { margin: 0; }
 .level-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 .level-label { font-weight: 800; color: var(--ink-soft); font-size: 15px; }
 .level-dot {
-  width: 34px;
-  height: 34px;
+  /* Кликабельная зона 44px (детский палец), а сам кружок внутри меньше. */
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.8);
   background: rgba(255, 255, 255, 0.55);
   cursor: pointer;
   font-size: 0;
+  position: relative;
   transition: transform 0.12s ease, background 0.15s ease;
+}
+.level-dot::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: inherit;
+  border: inherit;
+  pointer-events: none;
 }
 .level-dot:hover { transform: scale(1.1); }
 .level-dot.on { background: linear-gradient(135deg, var(--accent-1), var(--accent-2)); }
@@ -785,6 +813,10 @@ h1, h2, h3, p { margin: 0; }
   cursor: default;
 }
 .pair-card.wrong { border-color: rgba(255, 184, 77, 0.9); background: rgba(255, 184, 77, 0.2); animation: shake 0.32s ease; }
+/* раскрытые пары: видно, что каждая карточка — часть ответа, но не «решено» */
+.pair-card.revealed { border-color: rgba(124, 92, 255, 0.55); background: rgba(124, 92, 255, 0.1); cursor: default; }
+.pair-card.revealed.side-a { box-shadow: inset 3px 0 0 rgba(124, 92, 255, 0.55); }
+.pair-card.revealed.side-b { box-shadow: inset -3px 0 0 rgba(62, 166, 255, 0.55); }
 
 /* --- предметные иллюстрации ---------------------------------------------- */
 .visual { display: flex; justify-content: center; padding: 4px 0 2px; }
